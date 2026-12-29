@@ -1,0 +1,28 @@
+{
+  "file_name": "CLM-02_northstar_tariff_october.xlsx",
+  "file_sha256": "8718b170f0c09b28dac9e65a3730400cb963742d66e0234cf2ca8b934ee95bc9",
+  "extraction_source": "seeded_replay_benchmark",
+  "model_name": "seed-replay-v1",
+  "extracted_at": "2026-12-29T13:00:00Z",
+  "raw_document_text": "[Sheet: Price_Claim]\nClaim_Date | Client_Name | Delivery_Note | SKU | Billed_Kg | Billed_Price_EUR | Claimed_Price_EUR | Reason\n2026-11-05 | NorthStar Markets Inc. | DN-900102 | SKU-501 | 800 | 3.4 | 3.1 | Requesting application of the new 3.10 EUR/kg tariff to this late-month invoice",
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "2026-11-05",
+      "client_id": "CLI-101",
+      "client_name_raw": "NorthStar Markets Inc.",
+      "delivery_note_id": "DN-900102",
+      "invoice_id": null,
+      "product_id": "SKU-501",
+      "product_name_raw": null,
+      "delivery_date_raw": null,
+      "claim_type": "PRICE_DISCREPANCY",
+      "claimed_kg": null,
+      "billed_kg_stated": "800.0",
+      "billed_price_stated": "3.40",
+      "claimed_price_stated": "3.10",
+      "confidence": 0.99,
+      "literal_evidence": "Requesting application of the new 3.10 EUR/kg tariff to this late-month invoice (DN-900102, 800 kg, billed 3.40 EUR/kg)."
+    }
+  ]
+}

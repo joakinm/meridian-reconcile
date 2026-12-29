@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Tuple
+
+from app.config import Settings
+from app.db import utc_now_iso
+from app.parsers import compute_sha256_file, extract_document_text
+from app.schemas import CachedExtraction, ExtractedClaimLine
+
+
+SYSTEM_EXTRACTION_PROMPT = """
+You are a strict document extraction engine for B2B post-delivery fresh produce claims.
+Extract structured JSON ONLY from the incoming claim document text.
+Do NOT perform monetary calculations, do NOT apply business tolerances, and do NOT make approve/reject decisions.
+Preserve exact literal evidence quotes from the document in `literal_evidence`.
+If the document lacks a client, delivery note, or clear product, set confidence below 0.60 and claim_type to "AMBIGUOUS".
+Return JSON strictly matching the schema:
+{
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "YYYY-MM-DD",
+      "client_id": "CLI-101 or null",
+      "client_name_raw": "string or null",
+      "delivery_note_id": "DN-900101 or null",
+      "invoice_id": "INV-2026-4101 or null",
+      "product_id": "SKU-501 or null",
+      "product_name_raw": "string or null",
+      "delivery_date_raw": "YYYY-MM-DD or null",
+      "claim_type": "WEIGHT_SHRINKAGE | PRICE_DISCREPANCY | AMBIGUOUS",
+      "claimed_kg": "decimal string or null",
+      "billed_kg_stated": "decimal string or null",
+      "billed_price_stated": "decimal string or null",
+      "claimed_price_stated": "decimal string or null",
+      "confidence": 0.98,
+      "literal_evidence": "exact quote from source"
+    }
+  ]
+}
+"""
+
+
+class CacheMissWithoutKeyError(RuntimeError):
+    """Raised when a file has no SHA-256 cache entry and GEMINI_API_KEY is not configured."""
+
+
+def _cache_path(settings: Settings, file_sha256: str) -> Path:
+    return settings.cache_dir / f"{file_sha256}.json"
+
+
+def load_cached_extraction(settings: Settings, file_sha256: str) -> CachedExtraction | None:
+    path = _cache_path(settings, file_sha256)
+    if not path.exists():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return CachedExtraction.model_validate(raw)
+
+
+def save_cached_extraction(settings: Settings, extraction: CachedExtraction) -> Path:
+    settings.cache_dir.mkdir(parents=True, exist_ok=True)
+    path = _cache_path(settings, extraction.file_sha256)
+    path.write_text(
+        json.dumps(extraction.model_dump(mode="json"), indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return path
+
+
+def extract_claim_document(
+    settings: Settings,
+    file_path: Path,
+    *,
+    force_live: bool = False,
+) -> Tuple[CachedExtraction, str]:
+    """Returns (CachedExtraction, cache_status) where cache_status is HIT or MISS."""
+    file_sha256 = compute_sha256_file(file_path)
+
+    if not force_live:
+        cached = load_cached_extraction(settings, file_sha256)
+        if cached is not None:
+            return cached, "HIT"
+
+    if not settings.gemini_api_key:
+        raise CacheMissWithoutKeyError(
+            f"No cached extraction found for {file_path.name} (sha256={file_sha256[:12]}...) "
+            "and GEMINI_API_KEY is not set. Add GEMINI_API_KEY to .env to process new files live."
+        )
+
+    raw_text = extract_document_text(file_path)
+    extraction = _call_gemini_live(
+        settings=settings,
+        file_name=file_path.name,
+        file_sha256=file_sha256,
+        raw_text=raw_text,
+    )
+    save_cached_extraction(settings, extraction)
+    return extraction, "MISS"
+
+
+def _call_gemini_live(
+    *,
+    settings: Settings,
+    file_name: str,
+    file_sha256: str,
+    raw_text: str,
+) -> CachedExtraction:
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=settings.gemini_api_key)
+    prompt = f"Document filename: {file_name}\n\nDocument content:\n{raw_text}"
+    response = client.models.generate_content(
+        model=settings.gemini_model,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_EXTRACTION_PROMPT,
+            temperature=0.0,
+            response_mime_type="application/json",
+        ),
+    )
+    payload = json.loads(response.text)
+    lines = [ExtractedClaimLine.model_validate(item) for item in payload.get("lines", [])]
+    return CachedExtraction(
+        file_name=file_name,
+        file_sha256=file_sha256,
+        extraction_source="live_gemini",
+        model_name=settings.gemini_model,
+        extracted_at=utc_now_iso(),
+        raw_document_text=raw_text,
+        lines=lines,
+    )

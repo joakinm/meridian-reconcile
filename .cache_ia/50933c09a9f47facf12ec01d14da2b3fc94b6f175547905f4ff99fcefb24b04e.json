@@ -1,0 +1,28 @@
+{
+  "file_name": "CLM-06_freshmart_mangoes_cases.eml",
+  "file_sha256": "50933c09a9f47facf12ec01d14da2b3fc94b6f175547905f4ff99fcefb24b04e",
+  "extraction_source": "seeded_replay_benchmark",
+  "model_name": "seed-replay-v1",
+  "extracted_at": "2026-12-29T13:00:00Z",
+  "raw_document_text": "From: receiving.madrid@freshmart-iberia.com\nTo: claims@meridianfresh.com\nDate: Sun, 08 Nov 2026 11:15:00 +0100\nMessage-ID: <clm06-20261108-freshmart@freshmart-iberia.com>\nSubject: Missing 3 cases of Osteen Mangoes - DN-900105\n\nHi team,\n\nOn the shipment delivered November 6 under Delivery Note DN-900105 (FreshMart Iberia Corp.), we received 57 cases of Air-Freight Osteen Mango instead of the 60 billed.\nExactly 3 complete cases are missing (12 kg total).\n\nPlease issue the corresponding credit note.\n\nThanks,\nMadrid Operations - FreshMart Iberia Corp.",
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "2026-11-08",
+      "client_id": "CLI-103",
+      "client_name_raw": "FreshMart Iberia Corp.",
+      "delivery_note_id": "DN-900105",
+      "invoice_id": null,
+      "product_id": "SKU-504",
+      "product_name_raw": "Air-Freight Osteen Mango",
+      "delivery_date_raw": "2026-11-06",
+      "claim_type": "WEIGHT_SHRINKAGE",
+      "claimed_kg": "12.0",
+      "billed_kg_stated": null,
+      "billed_price_stated": null,
+      "claimed_price_stated": null,
+      "confidence": 0.97,
+      "literal_evidence": "Exactly 3 complete cases are missing (12 kg total)."
+    }
+  ]
+}

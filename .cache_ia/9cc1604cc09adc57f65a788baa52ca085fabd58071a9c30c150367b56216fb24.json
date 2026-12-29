@@ -1,0 +1,28 @@
+{
+  "file_name": "CLM-07_southpeak_expired_window.xlsx",
+  "file_sha256": "9cc1604cc09adc57f65a788baa52ca085fabd58071a9c30c150367b56216fb24",
+  "extraction_source": "seeded_replay_benchmark",
+  "model_name": "seed-replay-v1",
+  "extracted_at": "2026-12-29T13:00:00Z",
+  "raw_document_text": "[Sheet: Weight_Incident]\nNotice_Date | Client_ID | Delivery_Note | Product | Billed_Kg | Claimed_Shortage_Kg | Reason\n2026-11-09 | CLI-102 | DN-900106 | Clemenules Mandarins Class I (SKU-505) | 1500 | 45 | Weight shortage detected during monthly cold-storage inventory close",
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "2026-11-09",
+      "client_id": "CLI-102",
+      "client_name_raw": null,
+      "delivery_note_id": "DN-900106",
+      "invoice_id": null,
+      "product_id": "SKU-505",
+      "product_name_raw": "Clemenules Mandarins Class I",
+      "delivery_date_raw": null,
+      "claim_type": "WEIGHT_SHRINKAGE",
+      "claimed_kg": "45.0",
+      "billed_kg_stated": "1500.0",
+      "billed_price_stated": null,
+      "claimed_price_stated": null,
+      "confidence": 0.98,
+      "literal_evidence": "Weight shortage detected during monthly cold-storage inventory close (45 kg on DN-900106)."
+    }
+  ]
+}

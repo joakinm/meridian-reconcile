@@ -1,0 +1,10 @@
+[project]
+name = "meridian-reconcile-backend"
+version = "1.0.0"
+description = "Deterministic post-delivery claims reconciliation API with AI extraction cache and Entra ID-style audit telemetry."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-v"

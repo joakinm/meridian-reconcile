@@ -1,0 +1,28 @@
+{
+  "file_name": "CLM-11_northstar_negative_balance.eml",
+  "file_sha256": "e01f5dc55ecef18b52ff1d17f66c817491b4430d0fa5822841994cabab961e0b",
+  "extraction_source": "seeded_replay_benchmark",
+  "model_name": "seed-replay-v1",
+  "extracted_at": "2026-12-29T13:00:00Z",
+  "raw_document_text": "From: ap@northstarmarkets.com\nTo: claims@meridianfresh.com\nDate: Thu, 12 Nov 2026 10:05:30 +0100\nMessage-ID: <clm11-20261112-northstar@northstarmarkets.com>\nSubject: Price check on Invoice INV-2026-4111 / DN-900111\n\nDear Meridian Billing Team,\n\nWhile reviewing Invoice INV-2026-4111 for Delivery Note DN-900111 (600 kg of Vine Tomatoes Grade A delivered on 2026-11-09), we noticed the billed unit price of 1.65 EUR/kg does not match our tariff sheet.\n\nCould you cross-check against our active contract tariff and confirm if a price adjustment applies?\n\nKind regards,\nAccounts Payable - NorthStar Markets Inc.",
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "2026-11-12",
+      "client_id": "CLI-101",
+      "client_name_raw": "NorthStar Markets Inc.",
+      "delivery_note_id": "DN-900111",
+      "invoice_id": "INV-2026-4111",
+      "product_id": "SKU-503",
+      "product_name_raw": "Vine Tomatoes Grade A",
+      "delivery_date_raw": "2026-11-09",
+      "claim_type": "PRICE_DISCREPANCY",
+      "claimed_kg": null,
+      "billed_kg_stated": "600.0",
+      "billed_price_stated": "1.65",
+      "claimed_price_stated": null,
+      "confidence": 0.97,
+      "literal_evidence": "we noticed the billed unit price of 1.65 EUR/kg does not match our tariff sheet."
+    }
+  ]
+}

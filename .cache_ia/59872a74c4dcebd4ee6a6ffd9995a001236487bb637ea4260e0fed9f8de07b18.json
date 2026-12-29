@@ -1,0 +1,28 @@
+{
+  "file_name": "CLM-08_atlantic_delivery_note_typo.xlsx",
+  "file_sha256": "59872a74c4dcebd4ee6a6ffd9995a001236487bb637ea4260e0fed9f8de07b18",
+  "extraction_source": "seeded_replay_benchmark",
+  "model_name": "seed-replay-v1",
+  "extracted_at": "2026-12-29T13:00:00Z",
+  "raw_document_text": "[Sheet: Shipment_Summary]\nField | Value\nClient | Atlantic Retail Group (CLI-104)\nSubmission_Date | 2026-11-10\nContact | qa@atlanticretail.pt\nNotes | See Shrinkage_Details tab for exact weight breakdown\n\n[Sheet: Shrinkage_Details]\nDelivery_Note_Ref | Delivery_Date | Product | Billed_Kg | Missing_Kg | Comments\nDN-900170 | 2026-11-07 | Vine Tomatoes Grade A | 1200 | 36 | Lisbon receiving scale weight below manifest; carrier COLDEXPRESS",
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "2026-11-10",
+      "client_id": "CLI-104",
+      "client_name_raw": "Atlantic Retail Group",
+      "delivery_note_id": "DN-900170",
+      "invoice_id": null,
+      "product_id": "SKU-503",
+      "product_name_raw": "Vine Tomatoes Grade A",
+      "delivery_date_raw": "2026-11-07",
+      "claim_type": "WEIGHT_SHRINKAGE",
+      "claimed_kg": "36.0",
+      "billed_kg_stated": "1200.0",
+      "billed_price_stated": null,
+      "claimed_price_stated": null,
+      "confidence": 0.95,
+      "literal_evidence": "DN-900170 | 2026-11-07 | Vine Tomatoes Grade A | 1200 | 36 | Lisbon receiving scale weight below manifest; carrier COLDEXPRESS"
+    }
+  ]
+}

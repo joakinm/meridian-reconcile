@@ -1,0 +1,28 @@
+{
+  "file_name": "CLM-10_dock_whatsapp_unreadable.txt",
+  "file_sha256": "f266337dd615f687c8e5c683fcb19c57b55f0df83b68cb65247ef887542760fc",
+  "extraction_source": "seeded_replay_benchmark",
+  "model_name": "seed-replay-v1",
+  "extracted_at": "2026-12-29T13:00:00Z",
+  "raw_document_text": "[DOCK WHATSAPP EXPORT - 2026-11-11 07:48]\nShift Lead: hey tell meridian that yesterday or the day before several wet and crushed boxes arrived off the morning truck, think they were tomatoes or mandarins, don't have the delivery note number because the paper got soaked and torn, looks like roughly 30 or 40 kilos. Check urgently before weekly close.",
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "2026-11-11",
+      "client_id": null,
+      "client_name_raw": null,
+      "delivery_note_id": null,
+      "invoice_id": null,
+      "product_id": null,
+      "product_name_raw": "tomatoes or mandarins",
+      "delivery_date_raw": null,
+      "claim_type": "AMBIGUOUS",
+      "claimed_kg": null,
+      "billed_kg_stated": null,
+      "billed_price_stated": null,
+      "claimed_price_stated": null,
+      "confidence": 0.42,
+      "literal_evidence": "think they were tomatoes or mandarins, don't have the delivery note number because the paper got soaked and torn, looks like roughly 30 or 40 kilos."
+    }
+  ]
+}

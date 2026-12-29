@@ -1,0 +1,28 @@
+{
+  "file_name": "CLM-05_freshmart_duplicate_followup.txt",
+  "file_sha256": "b2d6062fb52810a710c9477fcf4dc4d18491a24fd157e30ba545c943576d78a6",
+  "extraction_source": "seeded_replay_benchmark",
+  "model_name": "seed-replay-v1",
+  "extracted_at": "2026-12-29T13:00:00Z",
+  "raw_document_text": "PHONE CLAIM LOG / INTERNAL FORWARD\nLogged Date: 2026-11-09\nClient: FreshMart Iberia Corp. (CLI-103)\nDelivery Note Ref: DN-900104\nProduct: Premium Blueberries 500g Punnet (SKU-502)\nClaimed Shortage: 15.5 kg missing at receiving.\nNote: Warehouse lead called again requesting a credit note for the exact same incident emailed on November 7.",
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "2026-11-09",
+      "client_id": "CLI-103",
+      "client_name_raw": "FreshMart Iberia Corp.",
+      "delivery_note_id": "DN-900104",
+      "invoice_id": null,
+      "product_id": "SKU-502",
+      "product_name_raw": "Premium Blueberries 500g Punnet",
+      "delivery_date_raw": null,
+      "claim_type": "WEIGHT_SHRINKAGE",
+      "claimed_kg": "15.5",
+      "billed_kg_stated": null,
+      "billed_price_stated": null,
+      "claimed_price_stated": null,
+      "confidence": 0.97,
+      "literal_evidence": "Warehouse lead called again requesting a credit note for the exact same incident emailed on November 7."
+    }
+  ]
+}

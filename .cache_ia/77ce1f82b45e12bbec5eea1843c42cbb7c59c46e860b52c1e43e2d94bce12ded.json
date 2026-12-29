@@ -1,0 +1,28 @@
+{
+  "file_name": "CLM-04_freshmart_blueberries_weight.eml",
+  "file_sha256": "77ce1f82b45e12bbec5eea1843c42cbb7c59c46e860b52c1e43e2d94bce12ded",
+  "extraction_source": "seeded_replay_benchmark",
+  "model_name": "seed-replay-v1",
+  "extracted_at": "2026-12-29T13:00:00Z",
+  "raw_document_text": "From: procurement@freshmart-iberia.com\nTo: claims@meridianfresh.com\nDate: Sat, 07 Nov 2026 09:42:10 +0100\nMessage-ID: <clm04-20261107-freshmart@freshmart-iberia.com>\nSubject: Blueberry weight shortage - Delivery Note DN-900104\n\nHello Meridian team,\n\nUpon checking the unloading of Delivery Note DN-900104 from November 5 (delivered to our Madrid platform via COLDEXPRESS), we recorded a weight shortage on the 500g blueberry punnets.\n\nWe were billed for 240 kg, but our intake scale shows a net shortage of exactly 15.5 kg.\nPlease process the corresponding adjustment as soon as possible.\n\nBest regards,\nReceiving Department - FreshMart Iberia Corp.",
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "2026-11-07",
+      "client_id": "CLI-103",
+      "client_name_raw": "FreshMart Iberia Corp.",
+      "delivery_note_id": "DN-900104",
+      "invoice_id": null,
+      "product_id": "SKU-502",
+      "product_name_raw": "Premium Blueberries 500g Punnet",
+      "delivery_date_raw": "2026-11-05",
+      "claim_type": "WEIGHT_SHRINKAGE",
+      "claimed_kg": "15.5",
+      "billed_kg_stated": "240.0",
+      "billed_price_stated": null,
+      "claimed_price_stated": null,
+      "confidence": 0.96,
+      "literal_evidence": "We were billed for 240 kg, but our intake scale shows a net shortage of exactly 15.5 kg."
+    }
+  ]
+}

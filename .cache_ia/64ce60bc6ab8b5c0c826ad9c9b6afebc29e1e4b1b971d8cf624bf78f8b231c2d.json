@@ -1,0 +1,28 @@
+{
+  "file_name": "CLM-01_southpeak_missing_pallet.pdf",
+  "file_sha256": "64ce60bc6ab8b5c0c826ad9c9b6afebc29e1e4b1b971d8cf624bf78f8b231c2d",
+  "extraction_source": "seeded_replay_benchmark",
+  "model_name": "seed-replay-v1",
+  "extracted_at": "2026-12-29T13:00:00Z",
+  "raw_document_text": "[Page 1]\nRECEIVING DISCREPANCY REPORT — SOUTHPEAK DISTRIBUTION LTD.\nIssue Date: 2026-11-04 | Client: SouthPeak Distribution Ltd. (CLI-102)\nSupplier: Meridian Fresh Supply | Delivery Note: DN-900101 | Invoice: INV-2026-4101\nReceiving Dock: Seville South Logistics Hub | Carrier: COLDEXPRESS\nSKU\nProduct\nBilled Kg\nReceived Kg\nShortage Kg\nBilled Price\nClaimed Amount\nSKU-501\nHass Avocado Size 16\n1200.0\n800.0\n400.0\n3.50 EUR/kg\n1400.00 EUR\nDock Notes: One complete pallet (40 cases x 10 kg) missing compared to dispatch manifest. Per our accounting\npolicy, partial credit notes are not accepted: upon approval, please void the original invoice and issue a\nreplacement invoice.",
+  "lines": [
+    {
+      "line_index": 1,
+      "received_date": "2026-11-04",
+      "client_id": "CLI-102",
+      "client_name_raw": "SouthPeak Distribution Ltd.",
+      "delivery_note_id": "DN-900101",
+      "invoice_id": "INV-2026-4101",
+      "product_id": "SKU-501",
+      "product_name_raw": "Hass Avocado Size 16",
+      "delivery_date_raw": "2026-11-02",
+      "claim_type": "WEIGHT_SHRINKAGE",
+      "claimed_kg": "400.0",
+      "billed_kg_stated": "1200.0",
+      "billed_price_stated": "3.50",
+      "claimed_price_stated": null,
+      "confidence": 0.98,
+      "literal_evidence": "One complete pallet (40 cases x 10 kg) missing compared to dispatch manifest. Shortage Kg: 400.0. Partial credit notes are not accepted."
+    }
+  ]
+}
