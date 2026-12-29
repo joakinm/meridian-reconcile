@@ -20,7 +20,7 @@ test.describe("Meridian Reconcile — Certified OpenSpec BDD Flows", () => {
     await expect(page.getByText("61.54%")).toBeVisible();
     await expect(page.getByText(/249\.60/)).toBeVisible();
     await expect(page.getByText(/1,564\.50/)).toBeVisible();
-    await expect(page.getByText(/-.*120\.00/)).toBeVisible();
+    await expect(page.getByText(/^-.*120\.00$/)).toBeVisible();
     await expect(page.getByText("100.0%")).toBeVisible();
 
     // Scenario 4 (INV-12): Risk & Pattern Detections
