@@ -1,0 +1,5 @@
+client_id,client_name,shrinkage_tolerance_pct,max_claim_days,accepts_credit_note,auto_approval_limit_eur,country
+CLI-101,NorthStar Markets Inc.,1.0,15,true,300.00,ES
+CLI-102,SouthPeak Distribution Ltd.,1.5,10,false,300.00,ES
+CLI-103,FreshMart Iberia Corp.,1.0,15,true,300.00,ES
+CLI-104,Atlantic Retail Group,1.0,15,true,300.00,PT

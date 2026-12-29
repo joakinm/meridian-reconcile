@@ -1,0 +1,241 @@
+openapi: 3.1.0
+info:
+  title: Meridian Reconcile — Backoffice & Audit API
+  version: 1.0.0
+  description: Deterministic post-delivery claims reconciliation with AI extraction, HITL governance, and Entra ID-style audit telemetry.
+servers:
+  - url: http://localhost:8000
+paths:
+  /api/health:
+    get:
+      summary: System status, LLM mode (replay/live), and dataset seed state
+      responses:
+        "200":
+          description: Health payload
+
+  /api/rules:
+    get:
+      summary: Get global reconciliation defaults and all client contractual rules
+      responses:
+        "200":
+          description: Global + per-client rules
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RulesResponse"
+
+  /api/rules/global:
+    patch:
+      summary: Update global deterministic parameters
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GlobalRulesUpdate"
+      responses:
+        "200":
+          description: Updated global rules and audit event id
+
+  /api/rules/clients/{client_id}:
+    patch:
+      summary: Update contractual parameters for a specific client
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientRuleUpdate"
+      responses:
+        "200":
+          description: Updated client rule and audit event id
+
+  /api/claims/files:
+    get:
+      summary: List available seed files in /data/claims and uploaded files with SHA-256 and processing status
+      responses:
+        "200":
+          description: Inventory of claim source files
+
+  /api/claims/upload:
+    post:
+      summary: Upload one or more claim files (.pdf, .xlsx, .eml, .txt) and check SHA-256 duplication
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+      responses:
+        "200":
+          description: Upload summary with SHA-256 hashes and duplicate flags
+
+  /api/claims/process:
+    post:
+      summary: Process selected files (or full /data/claims batch) through extraction cache/LLM + Python deterministic engine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                file_names:
+                  type: array
+                  items:
+                    type: string
+                  description: Empty or omitted processes all unprocessed files
+                force_re_evaluate:
+                  type: boolean
+                  default: false
+                  description: Re-runs deterministic rules over cached extractions (0 LLM tokens)
+      responses:
+        "200":
+          description: Batch execution summary with correlation_id, cache stats, and claim lines
+
+  /api/claims/lines:
+    get:
+      summary: Query reconciled claim lines with filters (decision, client_id, rule_code, hitl_status)
+      parameters:
+        - name: decision
+          in: query
+          schema:
+            type: string
+            enum: [AUTO_APPROVED, AUTO_REJECTED, HUMAN_REVIEW]
+        - name: hitl_status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, ON_HOLD, APPROVED, REJECTED]
+      responses:
+        "200":
+          description: List of reconciled claim lines
+
+  /api/hitl/{line_id}/resolve:
+    post:
+      summary: Execute Human-in-the-Loop resolution (APPROVE, REJECT, HOLD)
+      parameters:
+        - name: line_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, reviewer_id]
+              properties:
+                action:
+                  type: string
+                  enum: [APPROVE, REJECT, HOLD]
+                reviewer_id:
+                  type: string
+                  example: "backoffice.ops@meridianfresh.com"
+                note:
+                  type: string
+                  description: Required when action is HOLD or REJECT
+                confirmed_delivery_note_id:
+                  type: string
+                  description: Optional override for fuzzy typo cases like CLM-08
+      responses:
+        "200":
+          description: Updated claim line and newly appended audit event
+
+  /api/analytics/overview:
+    get:
+      summary: Entra ID-style executive KPIs, autonomy rate, monetary exposure, and cache efficiency
+      responses:
+        "200":
+          description: Aggregated KPIs
+
+  /api/analytics/audit-logs:
+    get:
+      summary: Immutable Entra ID-style event stream (ingest, extraction, rule eval, rule edits, HITL actions)
+      parameters:
+        - name: actor_type
+          in: query
+          schema:
+            type: string
+            enum: [AI_ENGINE, DETERMINISTIC_ENGINE, HUMAN_REVIEWER]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [SUCCESS, ESCALATED, BLOCKED, ERROR]
+        - name: correlation_id
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated audit events with raw JSON snapshots for right-side flyout drawer
+
+  /api/analytics/patterns:
+    get:
+      summary: Risk & Pattern Detections (carrier/hub anomalies, threshold probing, repeat offenders)
+      responses:
+        "200":
+          description: Detected patterns with severity, affected entities, and linked claim IDs
+
+components:
+  schemas:
+    GlobalRulesUpdate:
+      type: object
+      properties:
+        max_auto_shrinkage_pct:
+          type: number
+          example: 10.0
+        min_ai_confidence:
+          type: number
+          example: 0.90
+        default_auto_approval_limit_eur:
+          type: string
+          description: Decimal string to preserve exact precision
+          example: "300.00"
+    ClientRuleUpdate:
+      type: object
+      properties:
+        shrinkage_tolerance_pct:
+          type: number
+          example: 1.5
+        max_claim_days:
+          type: integer
+          example: 15
+        accepts_credit_note:
+          type: boolean
+        auto_approval_limit_eur:
+          type: string
+          example: "300.00"
+    RulesResponse:
+      type: object
+      properties:
+        global_rules:
+          $ref: "#/components/schemas/GlobalRulesUpdate"
+        clients:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/ClientRuleUpdate"
+              - type: object
+                properties:
+                  client_id:
+                    type: string
+                  client_name:
+                    type: string
+                  country:
+                    type: string

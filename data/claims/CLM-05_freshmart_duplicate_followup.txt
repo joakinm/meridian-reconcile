@@ -1,0 +1,7 @@
+PHONE CLAIM LOG / INTERNAL FORWARD
+Logged Date: 2026-11-09
+Client: FreshMart Iberia Corp. (CLI-103)
+Delivery Note Ref: DN-900104
+Product: Premium Blueberries 500g Punnet (SKU-502)
+Claimed Shortage: 15.5 kg missing at receiving.
+Note: Warehouse lead called again requesting a credit note for the exact same incident emailed on November 7.
