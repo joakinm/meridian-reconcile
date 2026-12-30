@@ -125,12 +125,14 @@ export const api = {
     actor_type?: string;
     status?: string;
     correlation_id?: string;
+    file_sha256?: string;
     limit?: number;
   }): Promise<{ total: number; events: AuditLogEvent[] }> {
     const params = new URLSearchParams();
     if (filters?.actor_type) params.set("actor_type", filters.actor_type);
     if (filters?.status) params.set("status", filters.status);
     if (filters?.correlation_id) params.set("correlation_id", filters.correlation_id);
+    if (filters?.file_sha256) params.set("file_sha256", filters.file_sha256);
     if (filters?.limit) params.set("limit", String(filters.limit));
     const qs = params.toString();
     return requestJson<{ total: number; events: AuditLogEvent[] }>(

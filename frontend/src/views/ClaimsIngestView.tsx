@@ -18,7 +18,7 @@ interface ClaimsIngestViewProps {
   lines: ClaimLine[];
   busy: boolean;
   onUpload: (selected: File[]) => Promise<UploadResultItem[]>;
-  onProcess: (options: { file_names?: string[]; force_re_evaluate?: boolean }) => Promise<void>;
+  onProcess: (options: { file_names?: string[]; force_re_evaluate?: boolean }) => Promise<boolean>;
   onInspectLine: (line: ClaimLine) => void;
 }
 
@@ -90,7 +90,12 @@ export function ClaimsIngestView({
           <button
             type="button"
             disabled={busy || selectedNames.length === 0}
-            onClick={() => void onProcess({ file_names: selectedNames, force_re_evaluate: false })}
+            onClick={async () => {
+              const ok = await onProcess({ file_names: selectedNames, force_re_evaluate: false });
+              if (ok) {
+                setSelectedNames([]);
+              }
+            }}
             className="inline-flex items-center gap-1.5 rounded border border-[#E0E0E0] bg-white px-3 py-1.5 text-xs font-semibold text-[#242424] hover:bg-slate-50 disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />

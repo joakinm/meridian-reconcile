@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Filter, X } from "lucide-react";
 import type { DrawerPayload } from "../types/api";
 import { formatEurDisplay, formatTimestamp, humanizeLabel } from "../utils/format";
@@ -12,18 +12,66 @@ interface FlyoutDrawerProps {
 
 type DrawerTab = "summary" | "evidence" | "json";
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function FlyoutDrawer({ payload, onClose, onFilterCorrelation }: FlyoutDrawerProps) {
   const [activeTab, setActiveTab] = useState<DrawerTab>("summary");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setActiveTab("summary");
   }, [payload]);
 
   useEffect(() => {
-    if (!payload) return;
+    if (!payload) {
+      if (previousFocusRef.current) {
+        previousFocusRef.current.focus();
+        previousFocusRef.current = null;
+      }
+      return;
+    }
+
+    const activeEl = document.activeElement;
+    if (
+      activeEl instanceof HTMLElement &&
+      (!drawerRef.current || !drawerRef.current.contains(activeEl))
+    ) {
+      previousFocusRef.current = activeEl;
+    }
+    closeButtonRef.current?.focus();
+
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && drawerRef.current) {
+        const focusables = Array.from(
+          drawerRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        );
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const current = document.activeElement as HTMLElement | null;
+
+        if (e.shiftKey) {
+          if (!current || current === first || !drawerRef.current.contains(current)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!current || current === last || !drawerRef.current.contains(current)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
@@ -72,7 +120,10 @@ export function FlyoutDrawer({ payload, onClose, onFilterCorrelation }: FlyoutDr
         onClick={onClose}
         aria-hidden="true"
       />
-      <aside className="relative z-10 flex h-full w-full max-w-[540px] flex-col border-l border-[#E0E0E0] bg-white shadow-2xl">
+      <aside
+        ref={drawerRef}
+        className="relative z-10 flex h-full w-full max-w-[540px] flex-col border-l border-[#E0E0E0] bg-white shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-start justify-between border-b border-[#E0E0E0] px-5 py-4">
           <div className="min-w-0 pr-3">
@@ -83,6 +134,7 @@ export function FlyoutDrawer({ payload, onClose, onFilterCorrelation }: FlyoutDr
             <p className="mt-0.5 font-mono text-xs text-[#616161]">{subtitle}</p>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
             className="rounded p-1.5 text-[#616161] hover:bg-slate-100 hover:text-[#242424]"

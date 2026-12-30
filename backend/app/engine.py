@@ -687,7 +687,10 @@ def evaluate_batch(
             if client_rule.accepts_credit_note
             else ActionType.VOID_AND_REISSUE_INVOICE
         )
-        effective_limit = client_rule.auto_approval_limit_eur
+        effective_limit = min(
+            global_rules.default_auto_approval_limit_eur,
+            client_rule.auto_approval_limit_eur,
+        )
 
         # Guard against impossible claim date prior to ERP delivery date (BUG-11)
         if days_elapsed < 0:

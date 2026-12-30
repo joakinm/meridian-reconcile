@@ -180,6 +180,8 @@ export interface OverviewMetrics {
   autonomous_rate_pct: number;
   human_review_rate_pct: number;
   auto_approved_eur: string;
+  hitl_approved_eur: string;
+  total_approved_eur: string;
   hitl_pending_eur: string;
   negative_balance_detected_eur: string;
   cache_hit_rate_pct: number;

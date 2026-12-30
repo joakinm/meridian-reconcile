@@ -134,7 +134,9 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [actorFilter, statusFilter, correlationFilter, loading, refreshAudit]);
 
-  async function handleProcess(options: { file_names?: string[]; force_re_evaluate?: boolean } = {}) {
+  async function handleProcess(
+    options: { file_names?: string[]; force_re_evaluate?: boolean } = {}
+  ): Promise<boolean> {
     setBusy(true);
     try {
       const res = await api.processFiles(options);
@@ -158,8 +160,10 @@ export function App() {
           `${res.files_processed} file(s), ${res.lines_evaluated} line(s), ${res.cache_hits} cache hits, ${res.llm_calls} LLM calls.`
         );
       }
+      return true;
     } catch (err) {
       pushToast("error", "Processing failed", err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -209,20 +213,22 @@ export function App() {
     }
   }
 
-  async function handleSaveGlobal(payload: GlobalRulesUpdate) {
+  async function handleSaveGlobal(payload: GlobalRulesUpdate): Promise<boolean> {
     setBusy(true);
     try {
       await api.updateGlobalRules(payload);
       await refreshAll();
       pushToast("success", "Global rules updated", "Logged RULE_UPDATED event with before/after diff.");
+      return true;
     } catch (err) {
       pushToast("error", "Failed to save global rules", err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleSaveClient(clientId: string, payload: ClientRuleUpdate) {
+  async function handleSaveClient(clientId: string, payload: ClientRuleUpdate): Promise<boolean> {
     setBusy(true);
     try {
       await api.updateClientRule(clientId, payload);
@@ -232,8 +238,10 @@ export function App() {
         `Rules saved for ${clientId}`,
         "Logged RULE_UPDATED event. Re-evaluate batch to apply at 0 tokens."
       );
+      return true;
     } catch (err) {
       pushToast("error", `Failed to update ${clientId}`, err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -244,15 +252,43 @@ export function App() {
     setDrawerPayload({ kind: "audit", event, linkedLine });
   }
 
-  function inspectClaimLine(line: ClaimLine) {
+  async function inspectClaimLine(line: ClaimLine) {
     const extractionEvent = auditEvents.find(
       (evt) => evt.event_type === "DOCUMENT_EXTRACTED" && evt.file_sha256 === line.file_sha256
     );
-    const rawText =
+    const immediateRawText =
       typeof extractionEvent?.details.raw_document_text === "string"
         ? extractionEvent.details.raw_document_text
         : undefined;
-    setDrawerPayload({ kind: "line", line, rawText });
+    setDrawerPayload({ kind: "line", line, rawText: immediateRawText });
+
+    if (immediateRawText !== undefined || !line.file_sha256) {
+      return;
+    }
+
+    try {
+      const res = await api.getAuditLogs({
+        actor_type: "AI_ENGINE",
+        file_sha256: line.file_sha256,
+        limit: 20
+      });
+      const fetchedEvent = res.events.find(
+        (evt) => evt.event_type === "DOCUMENT_EXTRACTED" && evt.file_sha256 === line.file_sha256
+      );
+      const fetchedRawText =
+        typeof fetchedEvent?.details.raw_document_text === "string"
+          ? fetchedEvent.details.raw_document_text
+          : undefined;
+      if (fetchedRawText !== undefined) {
+        setDrawerPayload((curr) =>
+          curr && curr.kind === "line" && curr.line.line_id === line.line_id
+            ? { kind: "line", line: curr.line, rawText: fetchedRawText }
+            : curr
+        );
+      }
+    } catch {
+      // Non-blocking fallback when unfiltered audit log fetch fails
+    }
   }
 
   const pendingHitlCount = overview?.pending_hitl_count ?? health?.pending_hitl_count ?? 0;
@@ -452,7 +488,9 @@ export function App() {
               busy={busy}
               onSaveGlobal={handleSaveGlobal}
               onSaveClient={handleSaveClient}
-              onReEvaluate={() => handleProcess({ force_re_evaluate: true })}
+              onReEvaluate={async () => {
+                await handleProcess({ force_re_evaluate: true });
+              }}
             />
           )}
         </main>

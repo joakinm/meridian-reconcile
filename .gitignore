@@ -10,12 +10,4 @@ e2e/node_modules/
 e2e/.tmp/
 e2e/playwright-report/
 e2e/test-results/
-.env
-backend/runtime/
-backend/.venv/
-**/__pycache__/
-**/.pytest_cache/
-*.pyc
-frontend/node_modules/
-frontend/dist/
 *.tsbuildinfo

@@ -1315,6 +1315,7 @@ class ReconciliationService:
         actor_type: Optional[str] = None,
         status: Optional[str] = None,
         correlation_id: Optional[str] = None,
+        file_sha256: Optional[str] = None,
         limit: int = 200,
     ) -> dict:
         clauses: list[str] = []
@@ -1328,6 +1329,9 @@ class ReconciliationService:
         if correlation_id:
             clauses.append("correlation_id = ?")
             params.append(correlation_id)
+        if file_sha256:
+            clauses.append("file_sha256 = ?")
+            params.append(file_sha256.strip().lower())
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         safe_limit = max(1, min(limit, 500))

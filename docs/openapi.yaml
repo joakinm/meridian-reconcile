@@ -81,6 +81,10 @@ paths:
       responses:
         "200":
           description: Upload summary with SHA-256 hashes and duplicate flags
+        "400":
+          description: Invalid filename, unsupported extension, or empty file
+        "413":
+          description: Uploaded file exceeds maximum size limit (10 MB)
 
   /api/claims/process:
     post:
@@ -114,6 +118,14 @@ paths:
           schema:
             type: string
             enum: [AUTO_APPROVED, AUTO_REJECTED, HUMAN_REVIEW]
+        - name: client_id
+          in: query
+          schema:
+            type: string
+        - name: rule_code
+          in: query
+          schema:
+            type: string
         - name: hitl_status
           in: query
           schema:
@@ -122,6 +134,8 @@ paths:
       responses:
         "200":
           description: List of reconciled claim lines
+        "422":
+          description: Invalid query filter enum value
 
   /api/hitl/{line_id}/resolve:
     post:
@@ -181,9 +195,23 @@ paths:
           in: query
           schema:
             type: string
+        - name: file_sha256
+          in: query
+          schema:
+            type: string
+            description: Exact SHA-256 file digest filter
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
       responses:
         "200":
           description: Paginated audit events with raw JSON snapshots for right-side flyout drawer
+        "422":
+          description: Invalid query filter enum or limit out of bounds
 
   /api/analytics/patterns:
     get:

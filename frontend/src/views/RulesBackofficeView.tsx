@@ -7,9 +7,16 @@ interface RulesBackofficeViewProps {
   globalRules: GlobalRules | null;
   clients: ClientRule[];
   busy: boolean;
-  onSaveGlobal: (payload: GlobalRulesUpdate) => Promise<void>;
-  onSaveClient: (clientId: string, payload: ClientRuleUpdate) => Promise<void>;
+  onSaveGlobal: (payload: GlobalRulesUpdate) => Promise<boolean>;
+  onSaveClient: (clientId: string, payload: ClientRuleUpdate) => Promise<boolean>;
   onReEvaluate: () => Promise<void>;
+}
+
+function parseFiniteNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export function RulesBackofficeView({
@@ -32,14 +39,28 @@ export function RulesBackofficeView({
     setDefaultLimit(globalRules.default_auto_approval_limit_eur);
   }, [globalRules]);
 
+  const parsedMaxShrink = parseFiniteNumber(maxShrink);
+  const parsedMinConf = parseFiniteNumber(minConf);
+  const globalValid =
+    parsedMaxShrink !== null &&
+    parsedMaxShrink > 0 &&
+    parsedMaxShrink <= 100 &&
+    parsedMinConf !== null &&
+    parsedMinConf >= 0 &&
+    parsedMinConf <= 1 &&
+    defaultLimit.trim().length > 0;
+
   async function handleGlobalSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    await onSaveGlobal({
-      max_auto_shrinkage_pct: Number(maxShrink),
-      min_ai_confidence: Number(minConf),
+    if (!globalValid || parsedMaxShrink === null || parsedMinConf === null) return;
+    const saved = await onSaveGlobal({
+      max_auto_shrinkage_pct: parsedMaxShrink,
+      min_ai_confidence: parsedMinConf,
       default_auto_approval_limit_eur: defaultLimit.trim()
     });
-    setDirtyHint(true);
+    if (saved) {
+      setDirtyHint(true);
+    }
   }
 
   return (
@@ -120,7 +141,7 @@ export function RulesBackofficeView({
             />
           </label>
           <label className="block text-xs">
-            <span className="font-medium text-[#424242]">Default Auto Limit (EUR)</span>
+            <span className="font-medium text-[#424242]">Global Auto-Approval Cap (EUR)</span>
             <input
               type="text"
               value={defaultLimit}
@@ -132,7 +153,7 @@ export function RulesBackofficeView({
         <div className="mt-3 flex justify-end">
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || !globalValid}
             className="inline-flex items-center gap-1.5 rounded border border-[#E0E0E0] bg-white px-3 py-1.5 text-xs font-semibold text-[#242424] hover:bg-slate-50 disabled:opacity-60"
           >
             <Save className="h-3.5 w-3.5" />
@@ -170,8 +191,10 @@ export function RulesBackofficeView({
                   client={client}
                   busy={busy}
                   onSave={async (payload) => {
-                    await onSaveClient(client.client_id, payload);
-                    setDirtyHint(true);
+                    const saved = await onSaveClient(client.client_id, payload);
+                    if (saved) {
+                      setDirtyHint(true);
+                    }
                   }}
                 />
               ))}
@@ -204,11 +227,24 @@ function ClientRuleRow({
     setLimitEur(client.auto_approval_limit_eur);
   }, [client]);
 
+  const parsedTolerance = parseFiniteNumber(tolerance);
+  const parsedDays = parseFiniteNumber(days);
+  const inputsValid =
+    parsedTolerance !== null &&
+    parsedTolerance >= 0 &&
+    parsedTolerance <= 100 &&
+    parsedDays !== null &&
+    Number.isInteger(parsedDays) &&
+    parsedDays >= 1 &&
+    parsedDays <= 365 &&
+    limitEur.trim().length > 0;
+
   const modified =
-    Number(tolerance) !== client.shrinkage_tolerance_pct ||
-    Number(days) !== client.max_claim_days ||
-    creditNote !== client.accepts_credit_note ||
-    limitEur.trim() !== client.auto_approval_limit_eur;
+    inputsValid &&
+    (parsedTolerance !== client.shrinkage_tolerance_pct ||
+      parsedDays !== client.max_claim_days ||
+      creditNote !== client.accepts_credit_note ||
+      limitEur.trim() !== client.auto_approval_limit_eur);
 
   return (
     <tr className="hover:bg-[#FAF9F8]">
@@ -265,14 +301,15 @@ function ClientRuleRow({
         <button
           type="button"
           disabled={busy || !modified}
-          onClick={() =>
+          onClick={() => {
+            if (!inputsValid || parsedTolerance === null || parsedDays === null) return;
             void onSave({
-              shrinkage_tolerance_pct: Number(tolerance),
-              max_claim_days: Number(days),
+              shrinkage_tolerance_pct: parsedTolerance,
+              max_claim_days: parsedDays,
               accepts_credit_note: creditNote,
               auto_approval_limit_eur: limitEur.trim()
-            })
-          }
+            });
+          }}
           className="inline-flex items-center gap-1 rounded border border-[#E0E0E0] bg-white px-2.5 py-1 text-xs font-semibold text-[#242424] hover:bg-slate-50 disabled:opacity-40"
         >
           <Save className="h-3 w-3" />

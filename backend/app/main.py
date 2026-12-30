@@ -9,9 +9,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import Settings, get_settings
 from app.db import init_db
 from app.schemas import (
+    ActorType,
+    AuditStatus,
     ClientRuleUpdate,
+    Decision,
     GlobalRulesUpdate,
     HitlResolveRequest,
+    HitlStatus,
     ProcessRequest,
 )
 from app.service import PayloadTooLargeError, ReconciliationService
@@ -148,17 +152,17 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
 
     @application.get("/api/claims/lines")
     def list_claim_lines(
-        decision: Optional[str] = Query(default=None),
+        decision: Optional[Decision] = Query(default=None),
         client_id: Optional[str] = Query(default=None),
         rule_code: Optional[str] = Query(default=None),
-        hitl_status: Optional[str] = Query(default=None),
+        hitl_status: Optional[HitlStatus] = Query(default=None),
         svc: ReconciliationService = Depends(get_service),
     ):
         return svc.list_claim_lines(
-            decision=decision,
+            decision=decision.value if decision else None,
             client_id=client_id,
             rule_code=rule_code,
-            hitl_status=hitl_status,
+            hitl_status=hitl_status.value if hitl_status else None,
         )
 
     @application.post("/api/hitl/{line_id}/resolve")
@@ -180,16 +184,18 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
 
     @application.get("/api/analytics/audit-logs")
     def analytics_audit_logs(
-        actor_type: Optional[str] = Query(default=None),
-        status: Optional[str] = Query(default=None),
+        actor_type: Optional[ActorType] = Query(default=None),
+        status: Optional[AuditStatus] = Query(default=None),
         correlation_id: Optional[str] = Query(default=None),
+        file_sha256: Optional[str] = Query(default=None),
         limit: int = Query(default=200, ge=1, le=500),
         svc: ReconciliationService = Depends(get_service),
     ):
         return svc.get_audit_logs(
-            actor_type=actor_type,
-            status=status,
+            actor_type=actor_type.value if actor_type else None,
+            status=status.value if status else None,
             correlation_id=correlation_id,
+            file_sha256=file_sha256,
             limit=limit,
         )
 

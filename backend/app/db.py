@@ -182,6 +182,7 @@ def init_db(settings: Settings) -> None:
             CREATE INDEX IF NOT EXISTS idx_claim_lines_hitl ON claim_lines(hitl_status, queue_position);
             CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON audit_logs(timestamp DESC);
             CREATE INDEX IF NOT EXISTS idx_audit_logs_corr ON audit_logs(correlation_id);
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_sha ON audit_logs(file_sha256);
             """
         )
         _seed_defaults(conn, settings)
@@ -229,9 +230,14 @@ def _seed_defaults(conn: sqlite3.Connection, settings: Settings) -> None:
             for row in csv.DictReader(f):
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO products (
+                    INSERT INTO products (
                         product_id, description, packaging_type, kg_per_case, category
                     ) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(product_id) DO UPDATE SET
+                        description = excluded.description,
+                        packaging_type = excluded.packaging_type,
+                        kg_per_case = excluded.kg_per_case,
+                        category = excluded.category
                     """,
                     (
                         row["product_id"].strip(),
@@ -248,9 +254,11 @@ def _seed_defaults(conn: sqlite3.Connection, settings: Settings) -> None:
             for row in csv.DictReader(f):
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO active_tariffs (
+                    INSERT INTO active_tariffs (
                         client_id, product_id, valid_from, valid_to, unit_price_eur_kg
                     ) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(client_id, product_id, valid_from, valid_to) DO UPDATE SET
+                        unit_price_eur_kg = excluded.unit_price_eur_kg
                     """,
                     (
                         row["client_id"].strip(),
@@ -267,11 +275,22 @@ def _seed_defaults(conn: sqlite3.Connection, settings: Settings) -> None:
             for row in csv.DictReader(f):
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO delivery_notes (
+                    INSERT INTO delivery_notes (
                         delivery_note_id, invoice_id, client_id, product_id,
                         delivery_date, cases_delivered, billed_kg,
                         billed_price_eur_kg, invoice_line_eur, origin_hub, carrier
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(delivery_note_id) DO UPDATE SET
+                        invoice_id = excluded.invoice_id,
+                        client_id = excluded.client_id,
+                        product_id = excluded.product_id,
+                        delivery_date = excluded.delivery_date,
+                        cases_delivered = excluded.cases_delivered,
+                        billed_kg = excluded.billed_kg,
+                        billed_price_eur_kg = excluded.billed_price_eur_kg,
+                        invoice_line_eur = excluded.invoice_line_eur,
+                        origin_hub = excluded.origin_hub,
+                        carrier = excluded.carrier
                     """,
                     (
                         row["delivery_note_id"].strip(),

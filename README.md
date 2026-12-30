@@ -75,11 +75,11 @@ Fictional cold-chain distributor **Meridian Fresh Supply** — 4 ERP CSV masters
 ```powershell
 # 1. Backend setup & verification
 python -m venv backend\.venv
-.ackend\.venv\Scripts\python.exe -m pip install -r backendequirements.txt
-.ackend\.venv\Scripts\python.exe -m pytest backend	ests	est_reconciliation.py
+.\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+.\backend\.venv\Scripts\python.exe -m pytest backend\tests\test_reconciliation.py
 
 # 2. Start FastAPI (Terminal 1) — Swagger at http://127.0.0.1:8000/docs
-.ackend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --port 8000
+.\backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload --port 8000
 
 # 3. Start React + Vite (Terminal 2) — App at http://localhost:5173
 Set-Location frontend

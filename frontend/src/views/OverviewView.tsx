@@ -98,7 +98,7 @@ export function OverviewView({
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-7">
         <KpiCard
           label="Autonomy Rate"
           value={`${overview.autonomous_rate_pct.toFixed(2)}%`}
@@ -109,6 +109,16 @@ export function OverviewView({
           label="Auto-Approved"
           value={formatEurDisplay(overview.auto_approved_eur)}
           sub={`${overview.auto_approved_lines} approved · ${overview.auto_rejected_lines} rejected`}
+          accent="text-emerald-700"
+        />
+        <KpiCard
+          label="HITL Approved"
+          value={formatEurDisplay(overview.hitl_approved_eur)}
+          sub={
+            Number(overview.hitl_approved_eur) > 0
+              ? `Total approved: ${formatEurDisplay(overview.total_approved_eur)}`
+              : "Manual review payouts"
+          }
           accent="text-emerald-700"
         />
         <KpiCard

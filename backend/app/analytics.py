@@ -12,7 +12,9 @@ def _q2(val: Decimal) -> str:
 def compute_overview(conn: sqlite3.Connection) -> dict:
     rows = conn.execute("SELECT * FROM claim_lines").fetchall()
     total_lines = len(rows)
-    distinct_files = len({r["file_sha256"] for r in rows})
+    processed_files_count = conn.execute(
+        "SELECT COUNT(*) FROM ingested_files WHERE status = 'PROCESSED'"
+    ).fetchone()[0]
 
     auto_approved_lines = sum(1 for r in rows if r["decision"] == "AUTO_APPROVED")
     auto_rejected_lines = sum(1 for r in rows if r["decision"] == "AUTO_REJECTED")
@@ -30,6 +32,17 @@ def compute_overview(conn: sqlite3.Connection) -> dict:
         (Decimal(r["calculated_eur"]) for r in rows if r["decision"] == "AUTO_APPROVED"),
         Decimal("0.00"),
     )
+    hitl_approved_eur = sum(
+        (
+            Decimal(r["calculated_eur"])
+            for r in rows
+            if r["decision"] == "HUMAN_REVIEW"
+            and Decimal(r["calculated_eur"]) > Decimal("0")
+            and r["hitl_status"] == "APPROVED"
+        ),
+        Decimal("0.00"),
+    )
+    total_approved_eur = auto_approved_eur + hitl_approved_eur
     hitl_pending_eur = sum(
         (
             Decimal(r["calculated_eur"])
@@ -88,7 +101,7 @@ def compute_overview(conn: sqlite3.Connection) -> dict:
 
     return {
         "currency": "EUR",
-        "total_files_processed": distinct_files,
+        "total_files_processed": processed_files_count,
         "total_claim_lines": total_lines,
         "autonomous_lines": autonomous_lines,
         "auto_approved_lines": auto_approved_lines,
@@ -99,6 +112,8 @@ def compute_overview(conn: sqlite3.Connection) -> dict:
         "autonomous_rate_pct": autonomous_rate_pct,
         "human_review_rate_pct": human_review_rate_pct,
         "auto_approved_eur": _q2(auto_approved_eur),
+        "hitl_approved_eur": _q2(hitl_approved_eur),
+        "total_approved_eur": _q2(total_approved_eur),
         "hitl_pending_eur": _q2(hitl_pending_eur),
         "negative_balance_detected_eur": _q2(negative_balance_eur),
         "cache_hit_rate_pct": cache_hit_rate_pct,
@@ -131,6 +146,10 @@ def detect_risk_patterns(conn: sqlite3.Connection) -> list[dict]:
         r["client_id"]: (r["client_name"], Decimal(r["shrinkage_tolerance_pct"]))
         for r in conn.execute("SELECT client_id, client_name, shrinkage_tolerance_pct FROM client_rules").fetchall()
     }
+    billed_kg_by_dn = {
+        r["delivery_note_id"]: Decimal(r["billed_kg"])
+        for r in conn.execute("SELECT delivery_note_id, billed_kg FROM delivery_notes").fetchall()
+    }
 
     patterns: list[dict] = []
 
@@ -155,7 +174,7 @@ def detect_risk_patterns(conn: sqlite3.Connection) -> list[dict]:
         if shrink > max_auto_shrinkage:
             pair_severe[key] += 1
         calc = Decimal(r["calculated_eur"])
-        if calc > Decimal("0"):
+        if calc > Decimal("0") and r["hitl_status"] != "REJECTED":
             pair_eur[key] += calc
 
     total_deliveries = len(all_deliveries)
@@ -192,21 +211,37 @@ def detect_risk_patterns(conn: sqlite3.Connection) -> list[dict]:
             )
             pat_idx += 1
 
-    # 2. THRESHOLD_PROBING
+    # 2. THRESHOLD_PROBING (evaluated on exact ratio claimed_kg / billed_kg * 100, min/max over Decimal)
     probing_by_client: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         cid = r["client_id"]
         if cid not in client_tolerances or r["claim_type"] != "WEIGHT_SHRINKAGE":
             continue
         _, tol = client_tolerances[cid]
-        shrink = Decimal(r["shrinkage_pct"])
-        if (tol - Decimal("0.10")) <= shrink <= tol:
-            probing_by_client[cid].append({"line_id": r["line_id"], "dn": r["delivery_note_id"], "pct": str(shrink)})
+        dn_ref = r["confirmed_delivery_note_id"] or r["candidate_delivery_note_id"] or r["delivery_note_id"]
+        erp_billed_kg = billed_kg_by_dn.get(dn_ref)
+        if erp_billed_kg is not None and erp_billed_kg > Decimal("0"):
+            exact_shrink = (Decimal(r["claimed_kg"]) / erp_billed_kg) * Decimal("100")
+        else:
+            exact_shrink = Decimal(r["shrinkage_pct"])
+
+        if exact_shrink > Decimal("0") and (tol - Decimal("0.10")) <= exact_shrink <= tol:
+            rounded_dec = exact_shrink.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            probing_by_client[cid].append(
+                {
+                    "line_id": r["line_id"],
+                    "dn": dn_ref,
+                    "pct": _q2(rounded_dec),
+                    "pct_dec": rounded_dec,
+                }
+            )
 
     for cid, hits in sorted(probing_by_client.items()):
         if len(hits) >= 2:
             cname, tol = client_tolerances[cid]
             pcts = [h["pct"] for h in hits]
+            min_pct = _q2(min(h["pct_dec"] for h in hits))
+            max_pct = _q2(max(h["pct_dec"] for h in hits))
             patterns.append(
                 {
                     "pattern_id": f"PAT-{pat_idx:02d}",
@@ -221,7 +256,7 @@ def detect_risk_patterns(conn: sqlite3.Connection) -> list[dict]:
                     "linked_line_ids": [h["line_id"] for h in hits],
                     "linked_delivery_notes": [h["dn"] for h in hits],
                     "description": (
-                        f"Detected {len(hits)} weight shrinkage claims clustering between {min(pcts)}% and {max(pcts)}%, "
+                        f"Detected {len(hits)} weight shrinkage claims clustering between {min_pct}% and {max_pct}%, "
                         f"systematically just below the contractual {tol}% tolerance."
                     ),
                     "recommended_action": (

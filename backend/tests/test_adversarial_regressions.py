@@ -24,6 +24,7 @@ from app.schemas import (
     ClientRuleUpdate,
     ExtractedClaimLine,
     GeminiExtractionPayload,
+    GlobalRulesUpdate,
     HitlAction,
     HitlResolveRequest,
 )
@@ -902,3 +903,201 @@ def test_bug27_pytest_never_creates_or_touches_backend_runtime_db() -> None:
         assert not prod_db.exists(), f"TestClient created real runtime DB at {prod_db}"
     else:
         assert prod_db.stat().st_mtime_ns == mtime_before, f"TestClient mutated real runtime DB at {prod_db}"
+
+
+def test_bug18_global_auto_approval_cap_limits_all_clients(tmp_path: Path) -> None:
+    _, svc = _make_sandbox(tmp_path)
+    svc.process_files()
+
+    clm03_before = next(
+        l for l in svc.list_claim_lines()["lines"] if l["file_name"] == "CLM-03_northstar_tariff_november.pdf"
+    )
+    assert clm03_before["decision"] == "AUTO_APPROVED"
+    assert clm03_before["calculated_eur"] == "150.00"
+
+    # Lower global cap to 100.00 EUR while CLI-101 client rule stays at 300.00 EUR
+    svc.update_global_rules(GlobalRulesUpdate(default_auto_approval_limit_eur="100.00"))
+    svc.process_files(force_re_evaluate=True)
+
+    lines_after = {l["file_name"]: l for l in svc.list_claim_lines()["lines"] if l["line_index"] == 1}
+    assert lines_after["CLM-03_northstar_tariff_november.pdf"]["decision"] == "HUMAN_REVIEW"
+    assert lines_after["CLM-03_northstar_tariff_november.pdf"]["rule_code"] == "HITL_EXCEEDS_AUTO_APPROVAL_LIMIT"
+    # Claims <= 100.00 EUR remain AUTO_APPROVED
+    assert lines_after["CLM-06_freshmart_mangoes_cases.eml"]["decision"] == "AUTO_APPROVED"
+
+
+def test_bug19_hitl_approved_eur_kpi_and_rejected_excluded_from_pat01_exposure(tmp_path: Path) -> None:
+    _, svc = _make_sandbox(tmp_path)
+    svc.process_files()
+
+    ov0 = svc.get_overview()
+    assert ov0["auto_approved_eur"] == "249.60"
+    assert ov0["hitl_approved_eur"] == "0.00"
+    assert ov0["total_approved_eur"] == "249.60"
+    assert ov0["hitl_pending_eur"] == "1564.50"
+
+    hitl_by_dn = {
+        l["delivery_note_id"]: l
+        for l in svc.list_claim_lines(decision="HUMAN_REVIEW")["lines"]
+    }
+
+    # Approve CLM-04 (DN-900104, 96.10 EUR) -> tracked in hitl_approved_eur and total_approved_eur
+    svc.resolve_hitl(
+        hitl_by_dn["DN-900104"]["line_id"],
+        HitlResolveRequest(action=HitlAction.APPROVE, reviewer_id="ops@meridianfresh.com", note="Approved 96.10"),
+    )
+    ov1 = svc.get_overview()
+    assert ov1["auto_approved_eur"] == "249.60"
+    assert ov1["hitl_approved_eur"] == "96.10"
+    assert ov1["total_approved_eur"] == "345.70"
+    assert ov1["hitl_pending_eur"] == "1468.40"
+
+    # Reject CLM-01 (DN-900101, 1400.00 EUR on COLDEXPRESS + VALENCIA) -> excluded from PAT-01 exposed_eur
+    svc.resolve_hitl(
+        hitl_by_dn["DN-900101"]["line_id"],
+        HitlResolveRequest(action=HitlAction.REJECT, reviewer_id="ops@meridianfresh.com", note="Rejected claim"),
+    )
+    pat01 = next(p for p in svc.get_patterns()["patterns"] if p["type"] == "CARRIER_HUB_ANOMALY")
+    assert pat01["entity"] == "COLDEXPRESS + VALENCIA"
+    assert pat01["metrics"]["exposed_eur"] == "114.00"
+
+
+def test_bug20_threshold_probing_exact_ratio_and_decimal_min_max(tmp_path: Path) -> None:
+    settings, svc = _make_sandbox(tmp_path)
+    _clear_seed_claims(settings)
+
+    svc.update_client_rule("CLI-104", ClientRuleUpdate(shrinkage_tolerance_pct=10.0))
+    _inject_cached_claim(
+        settings,
+        "probing_precision.txt",
+        b"probing precision payload",
+        [
+            # 1) 99.5 / 1000 = 9.95% -> inside [9.90, 10.00]
+            {
+                "line_index": 1,
+                "received_date": "2026-11-11",
+                "client_id": "CLI-104",
+                "delivery_note_id": "DN-900108",
+                "product_id": "SKU-503",
+                "claim_type": "WEIGHT_SHRINKAGE",
+                "claimed_kg": "99.5",
+                "confidence": 0.99,
+                "literal_evidence": "99.5 kg on 1000 kg",
+            },
+            # 2) 80.0 / 800 = 10.00% -> inside [9.90, 10.00]
+            {
+                "line_index": 2,
+                "received_date": "2026-11-11",
+                "client_id": "CLI-104",
+                "delivery_note_id": "DN-900110",
+                "product_id": "SKU-503",
+                "claim_type": "WEIGHT_SHRINKAGE",
+                "claimed_kg": "80.0",
+                "confidence": 0.99,
+                "literal_evidence": "80.0 kg on 800 kg",
+            },
+            # 3) 150.05 / 1500 = 10.00333...% -> > 10.0% tolerance (AUTO_APPROVED), must NOT be flagged
+            {
+                "line_index": 3,
+                "received_date": "2026-11-11",
+                "client_id": "CLI-104",
+                "delivery_note_id": "DN-900109",
+                "product_id": "SKU-505",
+                "claim_type": "WEIGHT_SHRINKAGE",
+                "claimed_kg": "150.05",
+                "confidence": 0.99,
+                "literal_evidence": "150.05 kg on 1500 kg",
+            },
+        ],
+    )
+    svc.process_files()
+    probing = next(p for p in svc.get_patterns()["patterns"] if p["type"] == "THRESHOLD_PROBING")
+    assert probing["metrics"]["near_threshold_claims"] == 2
+    assert "DN-900109" not in probing["linked_delivery_notes"]
+    assert "clustering between 9.95% and 10.00%" in probing["description"]
+
+
+def test_bug22_and_bug26_audit_sha_filter_and_query_enum_422(tmp_path: Path) -> None:
+    settings, svc = _make_sandbox(tmp_path)
+    svc.process_files()
+    test_app = create_app(settings)
+
+    clm01 = next(
+        l for l in svc.list_claim_lines()["lines"] if l["file_name"] == "CLM-01_southpeak_missing_pallet.pdf"
+    )
+    target_sha = clm01["file_sha256"]
+
+    with TestClient(test_app) as client:
+        # Filter audit logs by exact file_sha256 regardless of limit/other events
+        r_sha = client.get(f"/api/analytics/audit-logs?file_sha256={target_sha}")
+        assert r_sha.status_code == 200
+        evts = r_sha.json()["events"]
+        assert len(evts) >= 2
+        assert all(e["file_sha256"] == target_sha for e in evts)
+        assert any(e["event_type"] == "DOCUMENT_EXTRACTED" and "raw_document_text" in e["details"] for e in evts)
+
+        # Invalid enum values return HTTP 422
+        assert client.get("/api/claims/lines?decision=INVALID_DECISION").status_code == 422
+        assert client.get("/api/claims/lines?hitl_status=INVALID_HITL").status_code == 422
+        assert client.get("/api/analytics/audit-logs?actor_type=UNKNOWN_ACTOR").status_code == 422
+        assert client.get("/api/analytics/audit-logs?status=UNKNOWN_STATUS").status_code == 422
+
+
+def test_bug24_total_files_processed_includes_zero_line_documents(tmp_path: Path) -> None:
+    settings, svc = _make_sandbox(tmp_path)
+    svc.process_files()
+    assert svc.get_overview()["total_files_processed"] == 11
+
+    up = svc.register_upload("cover_note_only.txt", b"Informational cover note with zero claim lines")
+    zero_cached = CachedExtraction(
+        file_name=up["file_name"],
+        file_sha256=up["sha256"],
+        extraction_source="seeded_replay_benchmark",
+        model_name="adversarial-v2",
+        extracted_at="2026-12-30T00:00:00Z",
+        raw_document_text="Cover note",
+        lines=[],
+    )
+    (settings.cache_dir / f"{up['sha256']}.json").write_text(json.dumps(zero_cached.model_dump(mode="json")))
+
+    svc.process_files()
+    ov = svc.get_overview()
+    assert ov["total_files_processed"] == 12
+    assert ov["total_claim_lines"] == 13
+
+
+def test_bug25_and_bug28_readme_clean_bytes_and_erp_upsert_preserves_governance_rules(tmp_path: Path) -> None:
+    # 1. README.md must contain zero unexpected ASCII control bytes (0x08 backspace, 0x09 tab, lone 0x0D CR)
+    readme_bytes = (REPO_ROOT / "README.md").read_bytes()
+    bad_bytes = []
+    for idx, b in enumerate(readme_bytes):
+        if b < 32 and b not in (10, 13):
+            bad_bytes.append((idx, hex(b)))
+        elif b == 13 and (idx + 1 >= len(readme_bytes) or readme_bytes[idx + 1] != 10):
+            bad_bytes.append((idx, "lone_0x0d"))
+    assert bad_bytes == [], f"Found corrupted control bytes in README.md: {bad_bytes}"
+    readme_text = readme_bytes.decode("utf-8")
+    assert r".\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt" in readme_text
+    assert r".\backend\.venv\Scripts\python.exe -m pytest backend\tests\test_reconciliation.py" in readme_text
+
+    # 2. init_db upserts read-only ERP masters (products, active_tariffs, delivery_notes) without overwriting rules
+    settings, svc = _make_sandbox(tmp_path)
+    svc.update_global_rules(GlobalRulesUpdate(default_auto_approval_limit_eur="175.00"))
+    svc.update_client_rule("CLI-101", ClientRuleUpdate(auto_approval_limit_eur="125.00"))
+
+    products_csv = settings.erp_dir / "products.csv"
+    products_csv.write_text(
+        products_csv.read_text(encoding="utf-8").replace("Hass Avocado Size 16", "Hass Avocado Size 16 Export"),
+        encoding="utf-8",
+    )
+
+    init_db(settings)
+
+    rules = svc.get_rules()
+    assert rules["global_rules"]["default_auto_approval_limit_eur"] == "175.00"
+    cli101 = next(c for c in rules["clients"] if c["client_id"] == "CLI-101")
+    assert cli101["auto_approval_limit_eur"] == "125.00"
+
+    with get_connection(settings.db_path) as conn:
+        desc = conn.execute("SELECT description FROM products WHERE product_id = 'SKU-501'").fetchone()[0]
+        assert desc == "Hass Avocado Size 16 Export"

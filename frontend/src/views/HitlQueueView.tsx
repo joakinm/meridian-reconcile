@@ -163,8 +163,17 @@ function HitlCard({
           <dt className="text-[#616161]">Confidence</dt>
           <dd className="text-right font-mono text-[#242424]">{(item.confidence * 100).toFixed(0)}%</dd>
           <dt className="text-[#616161]">Carrier / Hub</dt>
-          <dd className="text-right font-mono text-[#242424] truncate">
-            {item.carrier ? `${item.carrier}` : "—"}
+          <dd
+            className="text-right font-mono text-[#242424] truncate"
+            title={
+              item.carrier || item.origin_hub
+                ? `${item.carrier ?? "—"} / ${item.origin_hub ?? "—"}`
+                : "—"
+            }
+          >
+            {item.carrier || item.origin_hub
+              ? `${item.carrier ?? "—"} / ${item.origin_hub ?? "—"}`
+              : "—"}
           </dd>
         </dl>
       </div>
