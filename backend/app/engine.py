@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
@@ -11,9 +12,52 @@ from app.schemas import ActionType, ClaimType, Decision, ExtractedClaimLine
 TWO_DP = Decimal("0.01")
 ZERO = Decimal("0.00")
 
+_GENERIC_NAME_STOPWORDS = {
+    "inc",
+    "inc.",
+    "ltd",
+    "ltd.",
+    "corp",
+    "corp.",
+    "group",
+    "llc",
+    "s.a.",
+    "s.l.",
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "size",
+    "class",
+    "grade",
+}
+
 
 def q2(value: Decimal) -> Decimal:
     return value.quantize(TWO_DP, rounding=ROUND_HALF_UP)
+
+
+def _normalize_stem(token: str) -> str:
+    if token.endswith("ies") and len(token) > 4:
+        return token[:-3] + "y"
+    if token.endswith("oes") and len(token) > 4:
+        return token[:-2]
+    if token.endswith("s") and not token.endswith("ss") and len(token) > 3:
+        return token[:-1]
+    return token
+
+
+def _meaningful_tokens(text: str) -> set[str]:
+    raw_tokens = re.findall(r"[a-z0-9]+", text.lower())
+    out: set[str] = set()
+    for tok in raw_tokens:
+        if tok in _GENERIC_NAME_STOPWORDS:
+            continue
+        if len(tok) < 3 and not tok.endswith("g"):
+            continue
+        out.add(_normalize_stem(tok))
+    return out
 
 
 def levenshtein_distance(a: str, b: str) -> int:
@@ -122,25 +166,45 @@ def _resolve_active_tariff(
     client_id: str,
     product_id: str,
     delivery_date: date,
-) -> Optional[ErpTariff]:
-    for t in tariffs:
-        if t.client_id == client_id and t.product_id == product_id:
-            if t.valid_from <= delivery_date <= t.valid_to:
-                return t
-    return None
+) -> tuple[Optional[ErpTariff], bool]:
+    """Returns (tariff, is_ambiguous_overlap). Sorted by valid_from DESC."""
+    matching = sorted(
+        [
+            t
+            for t in tariffs
+            if t.client_id == client_id
+            and t.product_id == product_id
+            and t.valid_from <= delivery_date <= t.valid_to
+        ],
+        key=lambda t: (t.valid_from, t.valid_to),
+        reverse=True,
+    )
+    if not matching:
+        return None, False
+    if len(matching) > 1:
+        return None, True
+    return matching[0], False
 
 
 def _resolve_client_id(
     extracted: ExtractedClaimLine,
     clients: dict[str, ErpClientRule],
 ) -> Optional[str]:
-    if extracted.client_id and extracted.client_id.upper() in clients:
-        return extracted.client_id.upper()
+    if extracted.client_id is not None:
+        cid_clean = extracted.client_id.strip().upper()
+        if cid_clean:
+            return cid_clean if cid_clean in clients else None
     if extracted.client_name_raw:
         needle = extracted.client_name_raw.strip().lower()
-        for cid, rule in clients.items():
-            if needle in rule.client_name.lower() or rule.client_name.lower() in needle:
-                return cid
+        if len(needle) < 3 or needle in _GENERIC_NAME_STOPWORDS:
+            return None
+        matches = [
+            cid
+            for cid, rule in clients.items()
+            if needle in rule.client_name.lower() or rule.client_name.lower() in needle
+        ]
+        if len(matches) == 1:
+            return matches[0]
     return None
 
 
@@ -148,14 +212,63 @@ def _resolve_product_id(
     extracted: ExtractedClaimLine,
     products: dict[str, ErpProduct],
 ) -> Optional[str]:
-    if extracted.product_id and extracted.product_id.upper() in products:
-        return extracted.product_id.upper()
+    if extracted.product_id is not None:
+        pid_clean = extracted.product_id.strip().upper()
+        if pid_clean:
+            return pid_clean if pid_clean in products else None
     if extracted.product_name_raw:
         needle = extracted.product_name_raw.strip().lower()
-        for pid, prod in products.items():
-            if needle in prod.description.lower() or prod.description.lower() in needle:
-                return pid
+        if len(needle) < 3 or needle in _GENERIC_NAME_STOPWORDS:
+            return None
+        matches = [
+            pid
+            for pid, prod in products.items()
+            if needle in prod.description.lower() or prod.description.lower() in needle
+        ]
+        if len(matches) == 1:
+            return matches[0]
     return None
+
+
+def _resolve_compatible_from_dn(
+    extracted: ExtractedClaimLine,
+    dn: ErpDeliveryNote,
+    resolved_client_id: Optional[str],
+    resolved_product_id: Optional[str],
+    clients: dict[str, ErpClientRule],
+    products: dict[str, ErpProduct],
+) -> tuple[Optional[str], Optional[str]]:
+    """BUG-06: When an exact ERP delivery note exists and confidence is high,
+    resolve missing client_id/product_id from the DN only if the raw description
+    is token-compatible with the DN's entity and does not match any competing entity.
+    """
+    if resolved_client_id is None and not (extracted.client_id and extracted.client_id.strip()):
+        raw_client = (extracted.client_name_raw or "").strip()
+        if len(raw_client) >= 3 and dn.client_id in clients:
+            raw_tokens = _meaningful_tokens(raw_client)
+            dn_client_tokens = _meaningful_tokens(clients[dn.client_id].client_name)
+            competing = [
+                cid
+                for cid, rule in clients.items()
+                if cid != dn.client_id and (raw_tokens & _meaningful_tokens(rule.client_name))
+            ]
+            if raw_tokens and (raw_tokens & dn_client_tokens) and not competing:
+                resolved_client_id = dn.client_id
+
+    if resolved_product_id is None and not (extracted.product_id and extracted.product_id.strip()):
+        raw_prod = (extracted.product_name_raw or "").strip()
+        if len(raw_prod) >= 3 and dn.product_id in products:
+            raw_tokens = _meaningful_tokens(raw_prod)
+            dn_prod_tokens = _meaningful_tokens(products[dn.product_id].description)
+            competing = [
+                pid
+                for pid, prod in products.items()
+                if pid != dn.product_id and (raw_tokens & _meaningful_tokens(prod.description))
+            ]
+            if raw_tokens and (raw_tokens & dn_prod_tokens) and not competing:
+                resolved_product_id = dn.product_id
+
+    return resolved_client_id, resolved_product_id
 
 
 def _find_fuzzy_delivery_note(
@@ -194,6 +307,7 @@ def evaluate_batch(
     products: dict[str, ErpProduct],
     tariffs: list[ErpTariff],
     delivery_notes: dict[str, ErpDeliveryNote],
+    initial_seen_keys: Optional[dict[tuple[str, str], str]] = None,
 ) -> list[EvaluationResult]:
     # INV-03: evaluate chronologically by received_date so first submission owns composite key
     ordered = sorted(
@@ -205,7 +319,9 @@ def evaluate_batch(
         ),
     )
 
-    seen_composite_keys: dict[tuple[str, str], str] = {}
+    seen_composite_keys: dict[tuple[str, str], str] = (
+        dict(initial_seen_keys) if initial_seen_keys else {}
+    )
     results: list[EvaluationResult] = []
 
     for item in ordered:
@@ -213,11 +329,28 @@ def evaluate_batch(
         resolved_client_id = _resolve_client_id(ext, clients)
         resolved_product_id = _resolve_product_id(ext, products)
 
+        dn_key_prelim = ext.delivery_note_id.strip().upper() if ext.delivery_note_id else ""
+        dn_prelim = delivery_notes.get(dn_key_prelim) if dn_key_prelim else None
+
+        if (
+            dn_prelim is not None
+            and ext.confidence >= global_rules.min_ai_confidence
+            and ext.claim_type != ClaimType.AMBIGUOUS
+        ):
+            resolved_client_id, resolved_product_id = _resolve_compatible_from_dn(
+                extracted=ext,
+                dn=dn_prelim,
+                resolved_client_id=resolved_client_id,
+                resolved_product_id=resolved_product_id,
+                clients=clients,
+                products=products,
+            )
+
         # INV-04: Low-confidence safety gate runs BEFORE deduplication or rejection rules
         if (
             ext.confidence < global_rules.min_ai_confidence
             or ext.claim_type == ClaimType.AMBIGUOUS
-            or not ext.delivery_note_id
+            or not dn_key_prelim
             or not resolved_client_id
             or not resolved_product_id
         ):
@@ -253,8 +386,8 @@ def evaluate_batch(
             )
             continue
 
-        dn_key = ext.delivery_note_id.strip().upper()
-        dn = delivery_notes.get(dn_key)
+        dn_key = dn_key_prelim
+        dn = dn_prelim
 
         # INV-08: Fuzzy delivery note match if exact ERP key does not exist
         if dn is None:
@@ -266,15 +399,117 @@ def evaluate_batch(
                 delivery_notes=delivery_notes,
             )
             if candidate is not None:
-                claimed_kg = Decimal(ext.claimed_kg) if ext.claimed_kg else Decimal("0")
-                shrink_pct = q2((claimed_kg / candidate.billed_kg) * Decimal("100")) if candidate.billed_kg else ZERO
-                calc_eur = q2(claimed_kg * candidate.billed_price_eur_kg)
+                # Do not overwrite an explicit contradictory product_id
+                if resolved_product_id != candidate.product_id:
+                    results.append(
+                        EvaluationResult(
+                            file_name=item.file_name,
+                            file_sha256=item.file_sha256,
+                            line_index=ext.line_index,
+                            received_date=ext.received_date,
+                            client_id=resolved_client_id,
+                            delivery_note_id=dn_key,
+                            candidate_delivery_note_id=None,
+                            product_id=resolved_product_id,
+                            claim_type=ext.claim_type.value,
+                            claimed_kg=f"{Decimal(ext.claimed_kg)}" if ext.claimed_kg else "0.0",
+                            shrinkage_pct="0.00",
+                            calculated_eur="0.00",
+                            decision=Decision.HUMAN_REVIEW,
+                            action_type=ActionType.REQUEST_DOCUMENTATION,
+                            rule_code="HITL_PRODUCT_MISMATCH",
+                            reason=(
+                                f"Delivery Note {dn_key} fuzzy candidate {candidate.delivery_note_id} "
+                                f"delivered {candidate.product_id} in ERP, contradicting claimed {resolved_product_id}."
+                            ),
+                            confidence=ext.confidence,
+                            literal_evidence=ext.literal_evidence,
+                            carrier=candidate.carrier,
+                            origin_hub=candidate.origin_hub,
+                            extraction_source=item.extraction_source,
+                            cache_status=item.cache_status,
+                        )
+                    )
+                    continue
+
+                fuzzy_composite_key = (candidate.delivery_note_id, candidate.product_id)
+                if fuzzy_composite_key in seen_composite_keys:
+                    first_file = seen_composite_keys[fuzzy_composite_key]
+                    claimed_kg_dup = Decimal(ext.claimed_kg) if ext.claimed_kg else Decimal("0")
+                    shrink_pct_dup = (
+                        q2((claimed_kg_dup / candidate.billed_kg) * Decimal("100"))
+                        if ext.claim_type == ClaimType.WEIGHT_SHRINKAGE and candidate.billed_kg > ZERO
+                        else ZERO
+                    )
+                    results.append(
+                        EvaluationResult(
+                            file_name=item.file_name,
+                            file_sha256=item.file_sha256,
+                            line_index=ext.line_index,
+                            received_date=ext.received_date,
+                            client_id=resolved_client_id,
+                            delivery_note_id=dn_key,
+                            candidate_delivery_note_id=candidate.delivery_note_id,
+                            product_id=candidate.product_id,
+                            claim_type=ext.claim_type.value,
+                            claimed_kg=str(claimed_kg_dup),
+                            shrinkage_pct=str(shrink_pct_dup),
+                            calculated_eur="0.00",
+                            decision=Decision.AUTO_REJECTED,
+                            action_type=ActionType.NO_ADJUSTMENT,
+                            rule_code="REJECT_DUPLICATE_CLAIM_KEY",
+                            reason=(
+                                f"Duplicate composite key ({candidate.delivery_note_id} + {candidate.product_id}) "
+                                f"via fuzzy candidate for {dn_key}: incident already registered in {first_file}."
+                            ),
+                            confidence=ext.confidence,
+                            literal_evidence=ext.literal_evidence,
+                            carrier=candidate.carrier,
+                            origin_hub=candidate.origin_hub,
+                            extraction_source=item.extraction_source,
+                            cache_status=item.cache_status,
+                        )
+                    )
+                    continue
+
+                seen_composite_keys[fuzzy_composite_key] = item.file_name
                 client_rule = clients[resolved_client_id]
-                action = (
+                default_action = (
                     ActionType.CREDIT_NOTE
                     if client_rule.accepts_credit_note
                     else ActionType.VOID_AND_REISSUE_INVOICE
                 )
+
+                if ext.claim_type == ClaimType.PRICE_DISCREPANCY:
+                    active_tariff, is_ambiguous = _resolve_active_tariff(
+                        tariffs, resolved_client_id, candidate.product_id, candidate.delivery_date
+                    )
+                    claimed_kg_str = str(candidate.billed_kg)
+                    shrink_pct = ZERO
+                    if active_tariff is None or is_ambiguous or candidate.billed_kg <= ZERO:
+                        calc_eur = ZERO
+                        action = ActionType.REQUEST_DOCUMENTATION
+                    else:
+                        diff_per_kg = candidate.billed_price_eur_kg - active_tariff.unit_price_eur_kg
+                        calc_eur = q2(diff_per_kg * candidate.billed_kg)
+                        if calc_eur < ZERO:
+                            action = ActionType.COMMERCIAL_REBILL_DECISION
+                        elif calc_eur == ZERO:
+                            action = ActionType.NO_ADJUSTMENT
+                        else:
+                            action = default_action
+                else:
+                    claimed_kg = Decimal(ext.claimed_kg) if ext.claimed_kg else Decimal("0")
+                    claimed_kg_str = str(claimed_kg)
+                    if candidate.billed_kg <= ZERO or claimed_kg <= ZERO or claimed_kg > candidate.billed_kg:
+                        shrink_pct = ZERO
+                        calc_eur = ZERO
+                        action = ActionType.REQUEST_DOCUMENTATION
+                    else:
+                        shrink_pct = q2((claimed_kg / candidate.billed_kg) * Decimal("100"))
+                        calc_eur = q2(claimed_kg * candidate.billed_price_eur_kg)
+                        action = default_action
+
                 results.append(
                     EvaluationResult(
                         file_name=item.file_name,
@@ -286,7 +521,7 @@ def evaluate_batch(
                         candidate_delivery_note_id=candidate.delivery_note_id,
                         product_id=candidate.product_id,
                         claim_type=ext.claim_type.value,
-                        claimed_kg=str(claimed_kg),
+                        claimed_kg=claimed_kg_str,
                         shrinkage_pct=str(shrink_pct),
                         calculated_eur=str(calc_eur),
                         decision=Decision.HUMAN_REVIEW,
@@ -367,6 +602,39 @@ def evaluate_batch(
             )
             continue
 
+        # Product mismatch check against ERP delivery note (BUG-07)
+        if dn.product_id != resolved_product_id:
+            results.append(
+                EvaluationResult(
+                    file_name=item.file_name,
+                    file_sha256=item.file_sha256,
+                    line_index=ext.line_index,
+                    received_date=ext.received_date,
+                    client_id=resolved_client_id,
+                    delivery_note_id=dn.delivery_note_id,
+                    candidate_delivery_note_id=None,
+                    product_id=resolved_product_id,
+                    claim_type=ext.claim_type.value,
+                    claimed_kg=ext.claimed_kg or "0.0",
+                    shrinkage_pct="0.00",
+                    calculated_eur="0.00",
+                    decision=Decision.HUMAN_REVIEW,
+                    action_type=ActionType.REQUEST_DOCUMENTATION,
+                    rule_code="HITL_PRODUCT_MISMATCH",
+                    reason=(
+                        f"Claim references {resolved_product_id}, but Delivery Note {dn.delivery_note_id} "
+                        f"delivered {dn.product_id} in ERP."
+                    ),
+                    confidence=ext.confidence,
+                    literal_evidence=ext.literal_evidence,
+                    carrier=dn.carrier,
+                    origin_hub=dn.origin_hub,
+                    extraction_source=item.extraction_source,
+                    cache_status=item.cache_status,
+                )
+            )
+            continue
+
         # INV-03: Cross-channel deduplication on composite key (delivery_note_id, product_id)
         composite_key = (dn.delivery_note_id, resolved_product_id)
         if composite_key in seen_composite_keys:
@@ -374,7 +642,7 @@ def evaluate_batch(
             claimed_kg = Decimal(ext.claimed_kg) if ext.claimed_kg else Decimal("0")
             shrink_pct = (
                 q2((claimed_kg / dn.billed_kg) * Decimal("100"))
-                if ext.claim_type == ClaimType.WEIGHT_SHRINKAGE and dn.billed_kg
+                if ext.claim_type == ClaimType.WEIGHT_SHRINKAGE and dn.billed_kg > ZERO
                 else ZERO
             )
             results.append(
@@ -421,11 +689,106 @@ def evaluate_batch(
         )
         effective_limit = client_rule.auto_approval_limit_eur
 
+        # Guard against impossible claim date prior to ERP delivery date (BUG-11)
+        if days_elapsed < 0:
+            results.append(
+                EvaluationResult(
+                    file_name=item.file_name,
+                    file_sha256=item.file_sha256,
+                    line_index=ext.line_index,
+                    received_date=ext.received_date,
+                    client_id=resolved_client_id,
+                    delivery_note_id=dn.delivery_note_id,
+                    candidate_delivery_note_id=None,
+                    product_id=resolved_product_id,
+                    claim_type=ext.claim_type.value,
+                    claimed_kg=ext.claimed_kg or str(dn.billed_kg),
+                    shrinkage_pct="0.00",
+                    calculated_eur="0.00",
+                    decision=Decision.HUMAN_REVIEW,
+                    action_type=ActionType.REQUEST_DOCUMENTATION,
+                    rule_code="HITL_INVALID_CLAIM_DATE_BEFORE_DELIVERY",
+                    reason=(
+                        f"Claim received date ({ext.received_date}) precedes ERP delivery date "
+                        f"({dn.delivery_date}) by {abs(days_elapsed)} day(s)."
+                    ),
+                    confidence=ext.confidence,
+                    literal_evidence=ext.literal_evidence,
+                    carrier=dn.carrier,
+                    origin_hub=dn.origin_hub,
+                    extraction_source=item.extraction_source,
+                    cache_status=item.cache_status,
+                )
+            )
+            continue
+
+        # Guard against zero or negative ERP billed weight (BUG-12)
+        if dn.billed_kg <= ZERO:
+            results.append(
+                EvaluationResult(
+                    file_name=item.file_name,
+                    file_sha256=item.file_sha256,
+                    line_index=ext.line_index,
+                    received_date=ext.received_date,
+                    client_id=resolved_client_id,
+                    delivery_note_id=dn.delivery_note_id,
+                    candidate_delivery_note_id=None,
+                    product_id=resolved_product_id,
+                    claim_type=ext.claim_type.value,
+                    claimed_kg=ext.claimed_kg or "0.0",
+                    shrinkage_pct="0.00",
+                    calculated_eur="0.00",
+                    decision=Decision.HUMAN_REVIEW,
+                    action_type=ActionType.REQUEST_DOCUMENTATION,
+                    rule_code="HITL_INVALID_ERP_BILLED_WEIGHT",
+                    reason=f"ERP Delivery Note {dn.delivery_note_id} has non-positive billed_kg ({dn.billed_kg}).",
+                    confidence=ext.confidence,
+                    literal_evidence=ext.literal_evidence,
+                    carrier=dn.carrier,
+                    origin_hub=dn.origin_hub,
+                    extraction_source=item.extraction_source,
+                    cache_status=item.cache_status,
+                )
+            )
+            continue
+
         # Evaluate Price Discrepancy (INV-05 & INV-07)
         if ext.claim_type == ClaimType.PRICE_DISCREPANCY:
-            active_tariff = _resolve_active_tariff(
+            active_tariff, is_ambiguous_tariff = _resolve_active_tariff(
                 tariffs, resolved_client_id, resolved_product_id, dn.delivery_date
             )
+            if is_ambiguous_tariff:
+                results.append(
+                    EvaluationResult(
+                        file_name=item.file_name,
+                        file_sha256=item.file_sha256,
+                        line_index=ext.line_index,
+                        received_date=ext.received_date,
+                        client_id=resolved_client_id,
+                        delivery_note_id=dn.delivery_note_id,
+                        candidate_delivery_note_id=None,
+                        product_id=resolved_product_id,
+                        claim_type=ext.claim_type.value,
+                        claimed_kg=str(dn.billed_kg),
+                        shrinkage_pct="0.00",
+                        calculated_eur="0.00",
+                        decision=Decision.HUMAN_REVIEW,
+                        action_type=ActionType.REQUEST_DOCUMENTATION,
+                        rule_code="HITL_AMBIGUOUS_OVERLAPPING_TARIFF",
+                        reason=(
+                            f"Multiple overlapping active tariffs found for {resolved_client_id}/"
+                            f"{resolved_product_id} on {dn.delivery_date}; manual commercial review required."
+                        ),
+                        confidence=ext.confidence,
+                        literal_evidence=ext.literal_evidence,
+                        carrier=dn.carrier,
+                        origin_hub=dn.origin_hub,
+                        extraction_source=item.extraction_source,
+                        cache_status=item.cache_status,
+                    )
+                )
+                continue
+
             if active_tariff is None:
                 results.append(
                     EvaluationResult(
@@ -625,8 +988,71 @@ def evaluate_batch(
 
         # Evaluate Weight Shrinkage (INV-06 & INV-09)
         claimed_kg = Decimal(ext.claimed_kg) if ext.claimed_kg else Decimal("0")
+
+        # Guard against non-positive or greater-than-billed claimed weight (BUG-11)
+        if claimed_kg <= ZERO:
+            results.append(
+                EvaluationResult(
+                    file_name=item.file_name,
+                    file_sha256=item.file_sha256,
+                    line_index=ext.line_index,
+                    received_date=ext.received_date,
+                    client_id=resolved_client_id,
+                    delivery_note_id=dn.delivery_note_id,
+                    candidate_delivery_note_id=None,
+                    product_id=resolved_product_id,
+                    claim_type=ext.claim_type.value,
+                    claimed_kg=str(claimed_kg),
+                    shrinkage_pct="0.00",
+                    calculated_eur="0.00",
+                    decision=Decision.HUMAN_REVIEW,
+                    action_type=ActionType.REQUEST_DOCUMENTATION,
+                    rule_code="HITL_INVALID_CLAIMED_WEIGHT",
+                    reason=f"Claimed shrinkage weight ({claimed_kg} kg) must be strictly positive.",
+                    confidence=ext.confidence,
+                    literal_evidence=ext.literal_evidence,
+                    carrier=dn.carrier,
+                    origin_hub=dn.origin_hub,
+                    extraction_source=item.extraction_source,
+                    cache_status=item.cache_status,
+                )
+            )
+            continue
+
         shrink_pct = q2((claimed_kg / dn.billed_kg) * Decimal("100"))
         exact_shrink_pct = (claimed_kg / dn.billed_kg) * Decimal("100")
+
+        if claimed_kg > dn.billed_kg:
+            results.append(
+                EvaluationResult(
+                    file_name=item.file_name,
+                    file_sha256=item.file_sha256,
+                    line_index=ext.line_index,
+                    received_date=ext.received_date,
+                    client_id=resolved_client_id,
+                    delivery_note_id=dn.delivery_note_id,
+                    candidate_delivery_note_id=None,
+                    product_id=resolved_product_id,
+                    claim_type=ext.claim_type.value,
+                    claimed_kg=str(claimed_kg),
+                    shrinkage_pct=str(shrink_pct),
+                    calculated_eur="0.00",
+                    decision=Decision.HUMAN_REVIEW,
+                    action_type=ActionType.REQUEST_DOCUMENTATION,
+                    rule_code="HITL_CLAIMED_WEIGHT_EXCEEDS_BILLED",
+                    reason=(
+                        f"Claimed weight ({claimed_kg} kg) exceeds total ERP billed weight "
+                        f"({dn.billed_kg} kg) on {dn.delivery_note_id}."
+                    ),
+                    confidence=ext.confidence,
+                    literal_evidence=ext.literal_evidence,
+                    carrier=dn.carrier,
+                    origin_hub=dn.origin_hub,
+                    extraction_source=item.extraction_source,
+                    cache_status=item.cache_status,
+                )
+            )
+            continue
 
         # 1. Claim window check
         if days_elapsed > client_rule.max_claim_days:
@@ -699,6 +1125,35 @@ def evaluate_batch(
 
         # 4. INV-06: Packaged unit integrity (must be integer multiple of kg_per_case)
         if product.packaging_type == "PACKAGED":
+            if product.kg_per_case <= ZERO:
+                results.append(
+                    EvaluationResult(
+                        file_name=item.file_name,
+                        file_sha256=item.file_sha256,
+                        line_index=ext.line_index,
+                        received_date=ext.received_date,
+                        client_id=resolved_client_id,
+                        delivery_note_id=dn.delivery_note_id,
+                        candidate_delivery_note_id=None,
+                        product_id=resolved_product_id,
+                        claim_type=ext.claim_type.value,
+                        claimed_kg=str(claimed_kg),
+                        shrinkage_pct=str(shrink_pct),
+                        calculated_eur="0.00",
+                        decision=Decision.HUMAN_REVIEW,
+                        action_type=ActionType.REQUEST_DOCUMENTATION,
+                        rule_code="HITL_INVALID_PRODUCT_CASE_WEIGHT",
+                        reason=f"Packaged SKU {resolved_product_id} has non-positive kg_per_case ({product.kg_per_case}).",
+                        confidence=ext.confidence,
+                        literal_evidence=ext.literal_evidence,
+                        carrier=dn.carrier,
+                        origin_hub=dn.origin_hub,
+                        extraction_source=item.extraction_source,
+                        cache_status=item.cache_status,
+                    )
+                )
+                continue
+
             remainder = claimed_kg % product.kg_per_case
             if remainder != Decimal("0"):
                 case_ratio = (claimed_kg / product.kg_per_case).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)

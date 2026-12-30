@@ -5,7 +5,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Iterator
 
@@ -24,19 +24,38 @@ def utc_now_iso() -> str:
 
 
 @contextmanager
-def get_connection(db_path: Path) -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(str(db_path), timeout=30.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
-    conn.execute("PRAGMA journal_mode = WAL;")
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+def get_connection(db_path: Path, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
+    if immediate:
+        conn = sqlite3.connect(str(db_path), timeout=30.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 30000;")
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            yield conn
+            if conn.in_transaction:
+                conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
+    else:
+        conn = sqlite3.connect(str(db_path), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 30000;")
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
 
 def init_db(settings: Settings) -> None:
@@ -137,7 +156,8 @@ def init_db(settings: Settings) -> None:
                 reviewer_id TEXT,
                 resolution_note TEXT,
                 resolved_at TEXT,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                UNIQUE(file_sha256, line_index)
             );
 
             CREATE TABLE IF NOT EXISTS audit_logs (
@@ -157,6 +177,7 @@ def init_db(settings: Settings) -> None:
                 details_json TEXT NOT NULL
             );
 
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_claim_lines_sha_line ON claim_lines(file_sha256, line_index);
             CREATE INDEX IF NOT EXISTS idx_claim_lines_decision ON claim_lines(decision);
             CREATE INDEX IF NOT EXISTS idx_claim_lines_hitl ON claim_lines(hitl_status, queue_position);
             CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON audit_logs(timestamp DESC);
@@ -181,7 +202,7 @@ def _seed_defaults(conn: sqlite3.Connection, settings: Settings) -> None:
             with client_csv.open("r", encoding="utf-8", newline="") as f:
                 for row in csv.DictReader(f):
                     accepts = 1 if row["accepts_credit_note"].strip().lower() == "true" else 0
-                    limit_eur = f"{Decimal(row['auto_approval_limit_eur']).quantize(Decimal('0.01'))}"
+                    limit_eur = f"{Decimal(row['auto_approval_limit_eur']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}"
                     conn.execute(
                         """
                         INSERT OR IGNORE INTO client_rules (
@@ -236,7 +257,7 @@ def _seed_defaults(conn: sqlite3.Connection, settings: Settings) -> None:
                         row["product_id"].strip(),
                         row["valid_from"].strip(),
                         row["valid_to"].strip(),
-                        f"{Decimal(row['unit_price_eur_kg']).quantize(Decimal('0.01'))}",
+                        f"{Decimal(row['unit_price_eur_kg']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}",
                     ),
                 )
 
@@ -260,8 +281,8 @@ def _seed_defaults(conn: sqlite3.Connection, settings: Settings) -> None:
                         row["delivery_date"].strip(),
                         int(row["cases_delivered"]),
                         row["billed_kg"].strip(),
-                        f"{Decimal(row['billed_price_eur_kg']).quantize(Decimal('0.01'))}",
-                        f"{Decimal(row['invoice_line_eur']).quantize(Decimal('0.01'))}",
+                        f"{Decimal(row['billed_price_eur_kg']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}",
+                        f"{Decimal(row['invoice_line_eur']).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}",
                         row["origin_hub"].strip().upper(),
                         row["carrier"].strip().upper(),
                     ),

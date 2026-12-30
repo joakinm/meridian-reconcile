@@ -3,10 +3,10 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import init_db
 from app.schemas import (
     ClientRuleUpdate,
@@ -14,135 +14,190 @@ from app.schemas import (
     HitlResolveRequest,
     ProcessRequest,
 )
-from app.service import ReconciliationService
+from app.service import PayloadTooLargeError, ReconciliationService
 
 
-settings = get_settings()
-service = ReconciliationService(settings)
+UPLOAD_READ_CHUNK_BYTES = 64 * 1024
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    init_db(settings)
-    yield
+def get_service(request: Request) -> ReconciliationService:
+    svc: Optional[ReconciliationService] = getattr(request.app.state, "service", None)
+    if svc is None:
+        resolved_settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+        init_db(resolved_settings)
+        svc = ReconciliationService(resolved_settings)
+        request.app.state.settings = resolved_settings
+        request.app.state.service = svc
+    return svc
 
 
-app = FastAPI(
-    title=settings.app_name,
-    version=settings.app_version,
-    description=(
-        "Deterministic post-delivery claims reconciliation with AI extraction cache, "
-        "HITL governance, and Entra ID-style audit telemetry."
-    ),
-    lifespan=lifespan,
-)
+def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        active_settings: Settings = (
+            custom_settings
+            or getattr(application.state, "settings", None)
+            or get_settings()
+        )
+        init_db(active_settings)
+        application.state.settings = active_settings
+        application.state.service = ReconciliationService(active_settings)
+        yield
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=list(settings.cors_origins),
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    boot_settings = custom_settings or get_settings()
 
+    application = FastAPI(
+        title=boot_settings.app_name,
+        version=boot_settings.app_version,
+        description=(
+            "Deterministic post-delivery claims reconciliation with AI extraction cache, "
+            "HITL governance, and Entra ID-style audit telemetry."
+        ),
+        lifespan=lifespan,
+    )
+    application.state.settings = custom_settings
+    application.state.service = None
 
-@app.get("/api/health")
-def health():
-    return service.get_health()
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(boot_settings.cors_origins),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
+    @application.get("/api/health")
+    def health(svc: ReconciliationService = Depends(get_service)):
+        return svc.get_health()
 
-@app.get("/api/rules")
-def get_rules():
-    return service.get_rules()
+    @application.get("/api/rules")
+    def get_rules(svc: ReconciliationService = Depends(get_service)):
+        return svc.get_rules()
 
+    @application.patch("/api/rules/global")
+    def patch_global_rules(
+        payload: GlobalRulesUpdate,
+        svc: ReconciliationService = Depends(get_service),
+    ):
+        return svc.update_global_rules(payload)
 
-@app.patch("/api/rules/global")
-def patch_global_rules(payload: GlobalRulesUpdate):
-    return service.update_global_rules(payload)
-
-
-@app.patch("/api/rules/clients/{client_id}")
-def patch_client_rule(client_id: str, payload: ClientRuleUpdate):
-    try:
-        return service.update_client_rule(client_id, payload)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-@app.get("/api/claims/files")
-def list_claim_files():
-    return service.list_files()
-
-
-@app.post("/api/claims/upload")
-async def upload_claim_files(files: list[UploadFile] = File(...)):
-    results = []
-    for upload in files:
-        content = await upload.read()
+    @application.patch("/api/rules/clients/{client_id}")
+    def patch_client_rule(
+        client_id: str,
+        payload: ClientRuleUpdate,
+        svc: ReconciliationService = Depends(get_service),
+    ):
         try:
-            res = service.register_upload(upload.filename or "upload.txt", content)
-            results.append(res)
+            return svc.update_client_rule(client_id, payload)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @application.get("/api/claims/files")
+    def list_claim_files(svc: ReconciliationService = Depends(get_service)):
+        return svc.list_files()
+
+    @application.post("/api/claims/upload")
+    async def upload_claim_files(
+        files: list[UploadFile] = File(...),
+        svc: ReconciliationService = Depends(get_service),
+    ):
+        max_bytes = svc.settings.max_upload_bytes
+        staged: list[tuple[str, bytes]] = []
+        for upload in files:
+            chunks: list[bytes] = []
+            total = 0
+            try:
+                while True:
+                    chunk = await upload.read(UPLOAD_READ_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=(
+                                f"File '{upload.filename or 'upload'}' exceeds maximum size "
+                                f"of {max_bytes // (1024 * 1024)} MB"
+                            ),
+                        )
+                    chunks.append(chunk)
+            finally:
+                await upload.close()
+            staged.append((upload.filename or "upload.txt", b"".join(chunks)))
+
+        try:
+            results = svc.register_uploads(staged)
+        except PayloadTooLargeError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"uploaded": results}
+        return {"uploaded": results}
 
+    @application.post("/api/claims/process")
+    def process_claim_files(
+        payload: ProcessRequest,
+        svc: ReconciliationService = Depends(get_service),
+    ):
+        try:
+            return svc.process_files(
+                file_names=payload.file_names,
+                force_re_evaluate=payload.force_re_evaluate,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-@app.post("/api/claims/process")
-def process_claim_files(payload: ProcessRequest):
-    try:
-        return service.process_files(
-            file_names=payload.file_names,
-            force_re_evaluate=payload.force_re_evaluate,
+    @application.get("/api/claims/lines")
+    def list_claim_lines(
+        decision: Optional[str] = Query(default=None),
+        client_id: Optional[str] = Query(default=None),
+        rule_code: Optional[str] = Query(default=None),
+        hitl_status: Optional[str] = Query(default=None),
+        svc: ReconciliationService = Depends(get_service),
+    ):
+        return svc.list_claim_lines(
+            decision=decision,
+            client_id=client_id,
+            rule_code=rule_code,
+            hitl_status=hitl_status,
         )
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @application.post("/api/hitl/{line_id}/resolve")
+    def resolve_hitl_item(
+        line_id: str,
+        payload: HitlResolveRequest,
+        svc: ReconciliationService = Depends(get_service),
+    ):
+        try:
+            return svc.resolve_hitl(line_id, payload)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.get("/api/analytics/overview")
+    def analytics_overview(svc: ReconciliationService = Depends(get_service)):
+        return svc.get_overview()
+
+    @application.get("/api/analytics/audit-logs")
+    def analytics_audit_logs(
+        actor_type: Optional[str] = Query(default=None),
+        status: Optional[str] = Query(default=None),
+        correlation_id: Optional[str] = Query(default=None),
+        limit: int = Query(default=200, ge=1, le=500),
+        svc: ReconciliationService = Depends(get_service),
+    ):
+        return svc.get_audit_logs(
+            actor_type=actor_type,
+            status=status,
+            correlation_id=correlation_id,
+            limit=limit,
+        )
+
+    @application.get("/api/analytics/patterns")
+    def analytics_patterns(svc: ReconciliationService = Depends(get_service)):
+        return svc.get_patterns()
+
+    return application
 
 
-@app.get("/api/claims/lines")
-def list_claim_lines(
-    decision: Optional[str] = Query(default=None),
-    client_id: Optional[str] = Query(default=None),
-    rule_code: Optional[str] = Query(default=None),
-    hitl_status: Optional[str] = Query(default=None),
-):
-    return service.list_claim_lines(
-        decision=decision,
-        client_id=client_id,
-        rule_code=rule_code,
-        hitl_status=hitl_status,
-    )
-
-
-@app.post("/api/hitl/{line_id}/resolve")
-def resolve_hitl_item(line_id: str, payload: HitlResolveRequest):
-    try:
-        return service.resolve_hitl(line_id, payload)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.get("/api/analytics/overview")
-def analytics_overview():
-    return service.get_overview()
-
-
-@app.get("/api/analytics/audit-logs")
-def analytics_audit_logs(
-    actor_type: Optional[str] = Query(default=None),
-    status: Optional[str] = Query(default=None),
-    correlation_id: Optional[str] = Query(default=None),
-    limit: int = Query(default=200, ge=1, le=500),
-):
-    return service.get_audit_logs(
-        actor_type=actor_type,
-        status=status,
-        correlation_id=correlation_id,
-        limit=limit,
-    )
-
-
-@app.get("/api/analytics/patterns")
-def analytics_patterns():
-    return service.get_patterns()
+app = create_app()

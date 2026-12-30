@@ -1,10 +1,45 @@
 from __future__ import annotations
 
-from decimal import Decimal
+from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from enum import Enum
 from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def _parse_strict_decimal(
+    v: str,
+    *,
+    non_negative: bool = False,
+    quantize_cents: bool = False,
+) -> str:
+    if not isinstance(v, str):
+        raise ValueError("Invalid decimal value. Use dot decimal format, e.g. 100.50")
+    s = v.strip()
+    if not s or "," in s:
+        raise ValueError("Invalid decimal value. Use dot decimal format, e.g. 100.50")
+    try:
+        d = Decimal(s)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError("Invalid decimal value. Use dot decimal format, e.g. 100.50") from exc
+    if not d.is_finite():
+        raise ValueError("Decimal value must be finite. Use dot decimal format, e.g. 100.50")
+    if non_negative and d < Decimal("0"):
+        raise ValueError("Limit must be non-negative")
+    if quantize_cents:
+        return f"{d.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}"
+    return s
+
+
+def _parse_iso_date(v: str) -> str:
+    if not isinstance(v, str):
+        raise ValueError("Date must be an ISO YYYY-MM-DD string")
+    s = v.strip()
+    if len(s) != 10 or s[4] != "-" or s[7] != "-":
+        raise ValueError(f"Invalid ISO date '{v}'; expected YYYY-MM-DD")
+    date.fromisoformat(s)
+    return s
 
 
 class ClaimType(str, Enum):
@@ -75,6 +110,59 @@ class ExtractedClaimLine(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     literal_evidence: str = Field(min_length=1)
 
+    @field_validator("received_date")
+    @classmethod
+    def validate_received_date(cls, v: str) -> str:
+        return _parse_iso_date(v)
+
+    @field_validator("delivery_date_raw")
+    @classmethod
+    def validate_optional_date(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            return None
+        return _parse_iso_date(s)
+
+    @field_validator(
+        "claimed_kg",
+        "billed_kg_stated",
+        "billed_price_stated",
+        "claimed_price_stated",
+    )
+    @classmethod
+    def validate_optional_decimal_fields(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            return None
+        return _parse_strict_decimal(s)
+
+
+class GeminiClaimLineSchema(BaseModel):
+    line_index: int = Field(ge=1)
+    received_date: str = Field(description="ISO YYYY-MM-DD date when the claim was received/issued")
+    client_id: Optional[str] = None
+    client_name_raw: Optional[str] = None
+    delivery_note_id: Optional[str] = None
+    invoice_id: Optional[str] = None
+    product_id: Optional[str] = None
+    product_name_raw: Optional[str] = None
+    delivery_date_raw: Optional[str] = None
+    claim_type: ClaimType
+    claimed_kg: Optional[str] = None
+    billed_kg_stated: Optional[str] = None
+    billed_price_stated: Optional[str] = None
+    claimed_price_stated: Optional[str] = None
+    confidence: float
+    literal_evidence: str
+
+
+class GeminiExtractionPayload(BaseModel):
+    lines: list[GeminiClaimLineSchema]
+
 
 class CachedExtraction(BaseModel):
     file_name: str
@@ -96,10 +184,7 @@ class GlobalRules(BaseModel):
     @field_validator("default_auto_approval_limit_eur")
     @classmethod
     def validate_decimal_str(cls, v: str) -> str:
-        d = Decimal(v)
-        if d < Decimal("0"):
-            raise ValueError("Limit must be non-negative")
-        return f"{d.quantize(Decimal('0.01'))}"
+        return _parse_strict_decimal(v, non_negative=True, quantize_cents=True)
 
 
 class GlobalRulesUpdate(BaseModel):
@@ -112,10 +197,7 @@ class GlobalRulesUpdate(BaseModel):
     def validate_optional_decimal(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return None
-        d = Decimal(v)
-        if d < Decimal("0"):
-            raise ValueError("Limit must be non-negative")
-        return f"{d.quantize(Decimal('0.01'))}"
+        return _parse_strict_decimal(v, non_negative=True, quantize_cents=True)
 
 
 class ClientRule(BaseModel):
@@ -126,6 +208,11 @@ class ClientRule(BaseModel):
     accepts_credit_note: bool
     auto_approval_limit_eur: str
     country: str
+
+    @field_validator("auto_approval_limit_eur")
+    @classmethod
+    def validate_client_limit(cls, v: str) -> str:
+        return _parse_strict_decimal(v, non_negative=True, quantize_cents=True)
 
 
 class ClientRuleUpdate(BaseModel):
@@ -139,10 +226,7 @@ class ClientRuleUpdate(BaseModel):
     def validate_optional_decimal(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             return None
-        d = Decimal(v)
-        if d < Decimal("0"):
-            raise ValueError("Limit must be non-negative")
-        return f"{d.quantize(Decimal('0.01'))}"
+        return _parse_strict_decimal(v, non_negative=True, quantize_cents=True)
 
 
 class RulesResponse(BaseModel):
